@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>&#23567;&#32418;&#20070;&#26032;&#21697;&#31181;&#33609;&#31574;&#21010; Agent</title>
+  <link rel="stylesheet" href="/demo-assets/styles.css?v=20260322bd" />
+  <link rel="stylesheet" href="/demo-assets/layout-fixes.css?v=20260322bd" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <div class="brand-lockup">
+        <span class="brand-orb" aria-hidden="true"></span>
+        <div>
+          <div class="brand-title" data-text="appTitle"></div>
+          <div class="brand-sub" data-text="appSub"></div>
+        </div>
+      </div>
+
+      <nav class="top-nav" aria-label="Primary">
+        <button class="nav-link" type="button" data-route="overview" data-text="navOverview"></button>
+        <button class="nav-link" type="button" data-route="campaign" data-text="navCampaign"></button>
+        <button class="nav-link" type="button" data-route="knowledge" data-text="navKnowledge"></button>
+        <button class="nav-link" type="button" data-route="history" data-text="navHistory"></button>
+        <button class="nav-link" type="button" data-route="report" data-text="navReport"></button>
+        <button class="nav-link" type="button" data-route="followup" data-text="navFollowup"></button>
+      </nav>
+
+      <div class="topbar-meta">
+        <span class="workspace-pill" data-text="workspaceLabel"></span>
+        <span class="status-pill" id="health-pill"></span>
+      </div>
+    </header>
+
+    <main class="page-stack">
+      <section class="page-view" data-page="overview">
+        <section class="hero-card hero-card--overview overview-master-card">
+          <div class="hero-copy-wrap">
+            <p class="eyebrow" data-text="heroEyebrow"></p>
+            <h1 data-text="heroTitle"></h1>
+            <p class="hero-copy" data-text="heroCopy"></p>
+            <div class="hero-actions">
+              <button class="primary-btn" type="button" data-route="campaign" data-text="heroPrimaryAction"></button>
+              <button class="secondary-btn" type="button" data-route="knowledge" data-text="heroSecondaryAction"></button>
+            </div>
+          </div>
+
+          <section class="overview-feature-strip">
+            <article class="overview-feature-item">
+              <span class="icon-badge icon-badge--workflow" aria-hidden="true"></span>
+              <div class="highlight-title" data-text="featureWorkflowTitle"></div>
+              <p class="highlight-copy" data-text="featureWorkflowCopy"></p>
+            </article>
+            <article class="overview-feature-item">
+              <span class="icon-badge icon-badge--report" aria-hidden="true"></span>
+              <div class="highlight-title" data-text="featureReportTitle"></div>
+              <p class="highlight-copy" data-text="featureReportCopy"></p>
+            </article>
+            <article class="overview-feature-item">
+              <span class="icon-badge icon-badge--followup" aria-hidden="true"></span>
+              <div class="highlight-title" data-text="featureFollowupTitle"></div>
+              <p class="highlight-copy" data-text="featureFollowupCopy"></p>
+            </article>
+          </section>
+
+          <section class="overview-dashboard-shell">
+            <div class="overview-metric-row">
+              <article class="mini-metric-card">
+                <div class="mini-metric-label" data-text="overviewMetricBases"></div>
+                <div class="mini-metric-value" id="overview-base-count">0</div>
+              </article>
+              <article class="mini-metric-card">
+                <div class="mini-metric-label" data-text="overviewMetricDocs"></div>
+                <div class="mini-metric-value" id="overview-doc-count">0</div>
+              </article>
+              <article class="mini-metric-card">
+                <div class="mini-metric-label" data-text="overviewMetricReports"></div>
+                <div class="mini-metric-value" id="overview-report-count">0</div>
+              </article>
+              <article class="mini-metric-card">
+                <div class="mini-metric-label" data-text="overviewMetricFeedback"></div>
+                <div class="mini-metric-value" id="overview-feedback-count">0</div>
+              </article>
+            </div>
+
+            <div class="overview-status-row">
+              <section class="panel-card compact-card overview-status-card">
+                <div class="panel-head">
+                  <div class="panel-title-wrap">
+                    <span class="icon-badge icon-badge--task icon-badge--small" aria-hidden="true"></span>
+                    <div>
+                      <h2 data-text="taskTitle"></h2>
+                      <p class="panel-sub" data-text="taskSub"></p>
+                    </div>
+                  </div>
+                </div>
+                <div class="metric-value" id="task-progress-value">0%</div>
+                <div class="stage-line" id="task-stage-line"></div>
+                <div class="progress-bar"><span id="task-progress-bar"></span></div>
+                <div class="muted-block" id="task-error-box"></div>
+              </section>
+
+              <section class="panel-card compact-card overview-status-card">
+                <div class="panel-head">
+                  <div class="panel-title-wrap">
+                    <span class="icon-badge icon-badge--report icon-badge--small" aria-hidden="true"></span>
+                    <div>
+                      <h2 data-text="currentReportTitle"></h2>
+                      <p class="panel-sub" data-text="currentReportSub"></p>
+                    </div>
+                  </div>
+                  <button class="text-btn" id="open-report-btn" type="button" data-text="openReportBtn"></button>
+                </div>
+                <div class="report-title" id="report-title-box"></div>
+                <div class="muted-block" id="report-summary-box"></div>
+              </section>
+            </div>
+          </section>
+        </section>
+      </section>
+
+      <section class="page-view" data-page="campaign">
+        <section class="panel-card campaign-page-shell">
+          <div class="panel-head panel-head--focus">
+            <div class="panel-title-wrap">
+              <span class="icon-badge icon-badge--form" aria-hidden="true"></span>
+              <div>
+                <h2 data-text="campaignTitle"></h2>
+                <p class="panel-sub" data-text="campaignSub"></p>
+              </div>
+            </div>
+            <span class="tiny-chip" data-text="campaignChip"></span>
+          </div>
+
+          <form id="campaign-form" class="form-grid campaign-form-grid">
+            <label>
+              <span class="field-label" data-text="fieldBrandName"></span>
+              <input class="text-input" name="brand_name" required />
+            </label>
+            <label>
+              <span class="field-label" data-text="fieldProductName"></span>
+              <input class="text-input" name="product_name" required />
+            </label>
+            <label class="full-span">
+              <span class="field-label" data-text="fieldSellingPoints"></span>
+              <textarea class="text-area" name="core_selling_points" required></textarea>
+            </label>
+            <label class="full-span">
+              <span class="field-label" data-text="fieldAudience"></span>
+              <textarea class="text-area" name="target_audience" required></textarea>
+            </label>
+            <label>
+              <span class="field-label" data-text="fieldPrice"></span>
+              <input class="text-input" name="price_band" required />
+            </label>
+            <label>
+              <span class="field-label" data-text="fieldCompetitors"></span>
+              <input class="text-input" name="competitors" />
+            </label>
+            <label class="full-span">
+              <span class="field-label" data-text="fieldGoal"></span>
+              <textarea class="text-area" name="marketing_goal" required></textarea>
+            </label>
+            <label class="full-span">
+              <span class="field-label" data-text="fieldNotes"></span>
+              <textarea class="text-area" name="notes"></textarea>
+            </label>
+
+            <section class="full-span campaign-enhance-card">
+              <div class="campaign-enhance-head">
+                <div>
+                  <div class="campaign-enhance-title" data-text="knowledgeEnhanceTitle"></div>
+                  <p class="panel-sub" data-text="knowledgeEnhanceSub"></p>
+                </div>
+                <label class="switch-field" for="campaign-knowledge-toggle">
+                  <input id="campaign-knowledge-toggle" type="checkbox" />
+                  <span data-text="knowledgeEnableLabel"></span>
+                </label>
+              </div>
+              <div class="campaign-enhance-actions">
+                <button class="secondary-btn" id="open-knowledge-picker-btn" type="button" data-text="openKnowledgePickerBtn"></button>
+                <button class="text-btn" id="clear-selected-docs-btn" type="button" data-text="clearSelectedDocsBtn"></button>
+              </div>
+              <div class="selection-summary-card campaign-selection-summary">
+                <div class="selection-summary-title" data-text="campaignSelectedTitle"></div>
+                <div class="muted-block" id="campaign-selected-summary"></div>
+              </div>
+            </section>
+
+            <div class="full-span action-row">
+              <button class="primary-btn" id="generate-btn" type="submit" data-text="generateBtn"></button>
+              <button class="secondary-btn" id="demo-fill-btn" type="button" data-text="resetDemoBtn"></button>
+            </div>
+          </form>
+        </section>
+
+        <div class="modal-shell" id="knowledge-picker-modal" hidden>
+          <div class="modal-backdrop" data-modal-close="knowledge-picker"></div>
+          <section class="modal-panel modal-panel--full">
+            <div class="modal-head">
+              <div>
+                <div class="eyebrow" data-text="campaignPickerEyebrow"></div>
+                <h2 data-text="campaignPickerTitle"></h2>
+                <p class="panel-sub" data-text="campaignPickerSub"></p>
+              </div>
+              <button class="text-btn" id="knowledge-picker-close" type="button" data-text="modalClose"></button>
+            </div>
+
+            <div class="modal-toolbar">
+              <div class="search-row modal-search-row">
+                <input id="campaign-doc-search" class="text-input" type="text" />
+                <button class="secondary-btn fit-btn" id="campaign-doc-search-btn" type="button" data-text="campaignSearchBtn"></button>
+              </div>
+              <div class="modal-filter-grid">
+                <div>
+                  <div class="field-label" data-text="campaignFilterBase"></div>
+                  <div id="campaign-base-filters" class="filter-chip-row"></div>
+                </div>
+                <label>
+                  <span class="field-label" data-text="campaignFilterFolder"></span>
+                  <select id="campaign-folder-filter" class="text-input text-select"></select>
+                </label>
+                <div>
+                  <div class="field-label" data-text="campaignFilterTag"></div>
+                  <div id="campaign-tag-filters" class="filter-chip-row"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="campaign-picker-layout">
+              <aside class="panel-card campaign-picker-summary">
+                <div class="panel-title-wrap">
+                  <span class="icon-badge icon-badge--guide" aria-hidden="true"></span>
+                  <div>
+                    <h3 data-text="campaignPickerSelectedTitle"></h3>
+                    <p class="panel-sub" data-text="campaignPickerSelectedSub"></p>
+                  </div>
+                </div>
+                <div class="mini-metric-value" id="campaign-picker-selected-count">0</div>
+                <div id="campaign-picker-selected-list" class="key-line-list"></div>
+              </aside>
+              <section class="panel-card campaign-picker-results">
+                <div class="panel-head">
+                  <div class="panel-title-wrap">
+                    <span class="icon-badge icon-badge--history" aria-hidden="true"></span>
+                    <div>
+                      <h3 data-text="campaignPickerResultTitle"></h3>
+                      <p class="panel-sub" data-text="campaignPickerResultSub"></p>
+                    </div>
+                  </div>
+                </div>
+                <div class="knowledge-result-list" id="campaign-doc-results"></div>
+              </section>
+            </div>
+
+            <div class="modal-foot">
+              <button class="secondary-btn" id="knowledge-picker-cancel" type="button" data-text="modalCancel"></button>
+              <button class="primary-btn" id="knowledge-picker-confirm" type="button" data-text="modalConfirm"></button>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="page-view" data-page="knowledge">
+        <div class="knowledge-route-shell">
+          <section class="panel-card knowledge-list-view" id="knowledge-list-view">
+            <div class="panel-head panel-head--focus">
+              <div class="panel-title-wrap">
+                <span class="icon-badge icon-badge--guide" aria-hidden="true"></span>
+                <div>
+                  <h2 data-text="knowledgeTitle"></h2>
+                  <p class="panel-sub" data-text="knowledgeSub"></p>
+                </div>
+              </div>
+              <button class="primary-btn" id="knowledge-create-toggle" type="button" data-text="knowledgeCreateToggle"></button>
+            </div>
+
+            <div class="knowledge-list-toolbar">
+              <label class="toolbar-search-field">
+                <span class="field-label" data-text="knowledgeListSearchLabel"></span>
+                <input id="knowledge-list-search" class="text-input" type="text" />
+              </label>
+              <label>
+                <span class="field-label" data-text="knowledgeStatusLabel"></span>
+                <select id="knowledge-list-status" class="text-input text-select">
+                  <option value="all" data-text="knowledgeStatusAll"></option>
+                  <option value="active" data-text="knowledgeStatusActive"></option>
+                  <option value="inactive" data-text="knowledgeStatusInactive"></option>
+                </select>
+              </label>
+              <label>
+                <span class="field-label" data-text="knowledgeTagLabel"></span>
+                <select id="knowledge-list-tag" class="text-input text-select">
+                  <option value="">全部标签</option>
+                </select>
+              </label>
+            </div>
+
+
+
+            <div id="knowledge-base-list" class="knowledge-base-card-grid"></div>
+          </section>
+
+          <section class="panel-card knowledge-detail-view" id="knowledge-detail-view" hidden>
+            <div class="panel-head panel-head--focus knowledge-detail-head">
+              <div class="panel-title-wrap">
+                <span class="icon-badge icon-badge--report" aria-hidden="true"></span>
+                <div>
+                  <button class="text-btn text-btn--inline" id="knowledge-back-btn" type="button" data-text="knowledgeDetailBack"></button>
+                  <h2 id="knowledge-active-title"></h2>
+                  <p class="panel-sub" id="knowledge-active-meta"></p>
+                </div>
+              </div>
+              <div class="action-row action-row--tight">
+                <label class="secondary-btn fit-btn upload-inline-btn" for="knowledge-upload-input" data-text="knowledgeUploadBtn"></label>
+                <input id="knowledge-upload-input" type="file" multiple hidden />
+                <button class="secondary-btn fit-btn" id="knowledge-reindex-btn" type="button" data-text="knowledgeReindexBtn"></button>
+                <button class="secondary-btn" id="knowledge-toggle-btn" type="button"></button>
+                <button class="danger-btn" id="knowledge-delete-btn" type="button" data-text="knowledgeDeleteBtn"></button>
+              </div>
+            </div>
+
+            <div class="knowledge-detail-toolbar">
+              <label class="toolbar-search-field">
+                <span class="field-label">搜索文件</span>
+                <input id="knowledge-doc-search" class="text-input" type="text" />
+              </label>
+              <label>
+                <span class="field-label">文件夹</span>
+                <select id="knowledge-detail-folder-filter" class="text-input text-select"></select>
+              </label>
+              <label>
+                <span class="field-label">标签</span>
+                <select id="knowledge-detail-tag-filter" class="text-input text-select"></select>
+              </label>
+            </div>
+
+            <div class="knowledge-detail-layout">
+              <section class="panel-card knowledge-doc-panel">
+                <div class="panel-head">
+                  <div class="panel-title-wrap">
+                    <span class="icon-badge icon-badge--history" aria-hidden="true"></span>
+                    <div>
+                      <h3 data-text="knowledgeDocTitle"></h3>
+                      <p class="panel-sub" data-text="knowledgeDocSub"></p>
+                    </div>
+                  </div>
+                </div>
+                <div id="knowledge-document-list" class="knowledge-document-list"></div>
+              </section>
+
+              <aside class="knowledge-detail-side">
+                <section class="subpanel-card">
+                  <div class="subpanel-head">
+                    <h3 data-text="knowledgeFolderTitle"></h3>
+                    <p data-text="knowledgeFolderSub"></p>
+                  </div>
+                  <form id="knowledge-folder-form" class="inline-form inline-form--stack">
+                    <input class="text-input" name="name" />
+                    <select id="knowledge-folder-parent" class="text-input text-select" name="parent_id"></select>
+                    <button class="secondary-btn fit-btn" type="submit" data-text="knowledgeFolderCreateBtn"></button>
+                  </form>
+                  <div id="knowledge-folder-tree" class="folder-tree"></div>
+                </section>
+
+                <section class="subpanel-card">
+                  <div class="subpanel-head">
+                    <h3 data-text="knowledgeTagTitle"></h3>
+                    <p data-text="knowledgeTagSub"></p>
+                  </div>
+                  <form id="knowledge-tag-form" class="inline-form inline-form--stack">
+                    <input class="text-input" name="name" />
+                    <button class="secondary-btn fit-btn" type="submit" data-text="knowledgeTagCreateBtn"></button>
+                  </form>
+                  <div id="knowledge-tag-list" class="filter-chip-row"></div>
+                </section>
+
+                <section class="subpanel-card knowledge-preview-card">
+                  <div class="subpanel-head">
+                    <h3 data-text="knowledgePreviewTitle"></h3>
+                    <p data-text="knowledgePreviewSub"></p>
+                  </div>
+                  <div class="search-row">
+                    <input id="knowledge-preview-query" class="text-input" type="text" />
+                    <button class="secondary-btn fit-btn" id="knowledge-preview-btn" type="button" data-text="knowledgePreviewBtn"></button>
+                  </div>
+                  <div id="knowledge-preview-results" class="preview-result-list"></div>
+                </section>
+              </aside>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="page-view" data-page="history">
+        <section class="panel-card history-panel">
+          <div class="panel-head">
+            <div class="panel-title-wrap">
+              <span class="icon-badge icon-badge--history" aria-hidden="true"></span>
+              <div>
+                <h2 data-text="historyTitle"></h2>
+                <p class="panel-sub" data-text="historySub"></p>
+              </div>
+            </div>
+            <button class="text-btn" id="refresh-history-btn" type="button" data-text="historyRefreshBtn"></button>
+          </div>
+          <div id="history-list" class="history-list"></div>
+        </section>
+      </section>
+
+      <section class="page-view" data-page="report">
+        <section class="panel-card report-shell" id="report-shell">
+          <div class="panel-head panel-head--focus">
+            <div class="panel-title-wrap">
+              <span class="icon-badge icon-badge--report" aria-hidden="true"></span>
+              <div>
+                <h2 data-text="reportTitle"></h2>
+                <p class="panel-sub" data-text="reportSub"></p>
+              </div>
+            </div>
+            <div class="action-row action-row--tight">
+              <button class="text-btn" id="reload-report-btn" type="button" data-text="reloadReportBtn"></button>
+              <button class="secondary-btn" id="open-followup-btn" type="button" data-text="openFollowupBtn" onclick="window.__demoHandleOpenFollowup && window.__demoHandleOpenFollowup(event)"></button>
+            </div>
+          </div>
+
+          <section class="report-hero-grid">
+            <article class="report-hero-main">
+              <div class="eyebrow" data-text="reportHeroEyebrow"></div>
+              <h1 id="report-hero-title"></h1>
+              <p id="report-hero-summary" class="report-hero-summary"></p>
+              <div id="report-hotspots" class="tag-row"></div>
+            </article>
+            <article class="report-hero-side">
+              <div class="hero-score-card">
+                <div class="hero-score-label" data-text="metricScoreLabel"></div>
+                <div class="hero-score-value" id="report-score">0</div>
+                <div class="hero-score-sub" id="report-version"></div>
+              </div>
+              <div class="overview-grid overview-grid--tight">
+                <article class="mini-metric-card">
+                  <div class="mini-metric-label" data-text="metricAngleLabel"></div>
+                  <div class="mini-metric-value" id="report-metric-angles">0</div>
+                </article>
+                <article class="mini-metric-card">
+                  <div class="mini-metric-label" data-text="metricTitleLabel"></div>
+                  <div class="mini-metric-value" id="report-metric-titles">0</div>
+                </article>
+                <article class="mini-metric-card">
+                  <div class="mini-metric-label" data-text="metricNoteLabel"></div>
+                  <div class="mini-metric-value" id="report-metric-notes">0</div>
+                </article>
+                <article class="mini-metric-card">
+                  <div class="mini-metric-label" data-text="reportFeedbackMetric"></div>
+                  <div class="mini-metric-value" id="report-feedback-count">0</div>
+                </article>
+              </div>
+            </article>
+          </section>
+
+          <section class="report-tabbar" id="report-tabbar">
+            <button class="report-tab-btn is-active" type="button" data-report-tab="overview" data-text="reportTabOverview">概览</button>
+            <button class="report-tab-btn" type="button" data-report-tab="cards" data-text="reportTabCards">笔记卡</button>
+            <button class="report-tab-btn" type="button" data-report-tab="evidence" data-text="reportTabEvidence">证据</button>
+            <button class="report-tab-btn" type="button" data-report-tab="feedback" data-text="reportTabFeedback">反馈</button>
+          </section>
+
+          <section id="report-tab-overview" class="report-tab-panel" data-report-tab-panel="overview">
+            <section class="report-content-grid report-content-grid--overview">
+              <div id="report-primary-main" class="report-primary-main"></div>
+              <aside id="report-overview-side" class="report-overview-side"></aside>
+            </section>
+          </section>
+
+          <section id="report-tab-cards" class="report-tab-panel hidden" data-report-tab-panel="cards">
+            <section id="report-cards-sections" class="report-section-grid report-section-grid--cards"></section>
+          </section>
+
+          <section id="report-tab-evidence" class="report-tab-panel hidden" data-report-tab-panel="evidence">
+            <section id="report-evidence-sections" class="report-section-grid report-section-grid--evidence"></section>
+            <details id="report-context-panel" class="report-context-panel"></details>
+          </section>
+
+          <section id="report-tab-feedback" class="report-tab-panel hidden" data-report-tab-panel="feedback">
+            <section class="report-content-grid report-content-grid--feedback">
+              <aside id="report-feedback-panel" class="report-feedback-panel"></aside>
+              <div id="report-feedback-sections" class="report-section-grid report-section-grid--feedback"></div>
+            </section>
+          </section>
+        </section>
+      </section>
+
+      <section class="page-view" data-page="followup">
+        <div class="followup-grid">
+          <section class="panel-card followup-select-panel">
+            <div class="panel-head">
+              <div class="panel-title-wrap">
+                <span class="icon-badge icon-badge--report" aria-hidden="true"></span>
+                <div>
+                  <h2 data-text="followupTitle"></h2>
+                  <p class="panel-sub" data-text="followupSub"></p>
+                </div>
+              </div>
+            </div>
+            <label>
+              <span class="field-label" data-text="followupSelectLabel"></span>
+              <select id="followup-report-select" class="text-input text-select"></select>
+            </label>
+
+          </section>
+
+          <section class="panel-card followup-chat-panel">
+            <div class="panel-head">
+              <div class="panel-title-wrap">
+                <span class="icon-badge icon-badge--followup" aria-hidden="true"></span>
+                <div>
+                  <h2 data-text="followupChatTitle"></h2>
+                  <p class="panel-sub" data-text="followupChatSub"></p>
+                </div>
+              </div>
+            </div>
+            <div class="chat-list" id="chat-list"></div>
+            <form id="followup-form" class="followup-form">
+              <textarea id="followup-input" class="text-area chat-input"></textarea>
+              <div id="followup-status" class="followup-status" hidden></div>
+              <div class="action-row action-row--tight">
+                <button class="primary-btn" id="followup-btn" type="button" data-text="followupBtn" onpointerdown="return window.__followupPointerSubmit ? window.__followupPointerSubmit(event) : false;" onpointerup="window.__followupDirectProbe && window.__followupDirectProbe('pointerup')" onclick="return window.__followupDirectSubmit ? window.__followupDirectSubmit(event) : false;"></button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-shell" id="knowledge-create-modal" hidden>
+    <div class="modal-backdrop" data-modal-close="knowledge-create"></div>
+    <section class="modal-panel modal-panel--compact modal-panel--create">
+      <div class="modal-head modal-head--compact modal-head--create">
+        <div>
+          <h2 data-text="knowledgeCreatePanelTitle"></h2>
+          <p class="panel-sub panel-sub--modal" data-text="knowledgeCreatePanelSub"></p>
+        </div>
+        <button class="modal-icon-close" id="knowledge-create-close" type="button" aria-label="&#x5173;&#x95ed;">&times;</button>
+      </div>
+      <form id="knowledge-base-form" class="stack-form knowledge-create-modal-form">
+        <label>
+          <span class="field-label" data-text="knowledgeBaseName"></span>
+          <input class="text-input" id="knowledge-base-name-input" name="name" required />
+        </label>
+        <div class="modal-foot modal-foot--compact">
+          <button class="secondary-btn" id="knowledge-create-cancel" type="button" data-text="modalCancel"></button>
+          <button class="primary-btn fit-btn" id="knowledge-create-submit" type="submit" data-text="knowledgeCreateBtn"></button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script type="module" src="/demo-assets/app.js?v=20260322bd"></script>
+</body>
+</html>
+
+

@@ -1,0 +1,14 @@
+{
+  "miniprogramRoot": "dist",
+  "projectname": "xhs-launch-planner-miniapp",
+  "description": "小红书新品种草策划 Agent",
+  "appid": "touristappid",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true
+  },
+  "compileType": "miniprogram"
+}

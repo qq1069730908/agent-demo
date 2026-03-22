@@ -1,0 +1,29 @@
+{
+  "name": "xhs-launch-planner-miniapp",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev:weapp": "taro build --type weapp --watch",
+    "build:weapp": "taro build --type weapp"
+  },
+  "dependencies": {
+    "@tarojs/components": "3.6.36",
+    "@tarojs/react": "3.6.36",
+    "@tarojs/runtime": "3.6.36",
+    "@tarojs/shared": "3.6.36",
+    "@tarojs/taro": "3.6.36",
+    "react": "18.2.0",
+    "react-dom": "18.2.0"
+  },
+  "devDependencies": {
+    "@babel/core": "7.26.0",
+    "@babel/preset-react": "7.26.3",
+    "@tarojs/cli": "3.6.36",
+    "@tarojs/plugin-framework-react": "3.6.36",
+    "@tarojs/webpack5-runner": "3.6.36",
+    "@types/node": "20.16.11",
+    "@types/react": "18.3.12",
+    "sass": "1.79.5",
+    "typescript": "5.6.3"
+  }
+}

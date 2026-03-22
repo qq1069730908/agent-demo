@@ -1,0 +1,13 @@
+{
+  "brand_name": "SkinLab",
+  "product_name": "Barrier Repair Serum",
+  "core_selling_points": "Barrier repair, redness relief, lightweight texture",
+  "target_audience": "25-35 oily sensitive skin office workers",
+  "price_band": "199-299 RMB",
+  "competitors": "La Roche-Posay, Winona",
+  "marketing_goal": "Launch awareness and increase saves and private inquiries",
+  "notes": "Focus on night repair and seasonal skin recovery scenes",
+  "asset_paths": [
+    "./assets/sample_brief.txt"
+  ]
+}

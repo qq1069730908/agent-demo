@@ -1,0 +1,25 @@
+.form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+
+.form-grid .input,
+.form-grid .textarea {
+  margin-bottom: 8rpx;
+}
+
+.file-list {
+  margin-top: 16rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.file-item {
+  padding: 18rpx 20rpx;
+  border-radius: 18rpx;
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--text-secondary);
+  font-size: 24rpx;
+}

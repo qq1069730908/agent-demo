@@ -1,0 +1,53 @@
+.note-card {
+  padding: 22rpx;
+  border-radius: 22rpx;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1rpx solid var(--line-soft);
+}
+
+.note-card text,
+.markdown-box,
+.chat-bubble text {
+  display: block;
+}
+
+.note-card text:first-child {
+  font-size: 30rpx;
+  font-weight: 700;
+}
+
+.note-card + .note-card,
+.chat-bubble + .chat-bubble {
+  margin-top: 16rpx;
+}
+
+.note-score {
+  margin-top: 12rpx;
+  color: var(--success);
+  font-size: 24rpx;
+}
+
+.chat-bubble {
+  padding: 20rpx;
+  border-radius: 20rpx;
+  background: rgba(255, 255, 255, 0.84);
+}
+
+.chat-bubble.user {
+  background: #fce7db;
+}
+
+.markdown-box {
+  white-space: pre-wrap;
+  line-height: 1.7;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1rpx solid var(--line-soft);
+  border-radius: 20rpx;
+  padding: 20rpx;
+  margin-top: 16rpx;
+}
+
+.section-card .primary-btn {
+  margin-top: 20rpx;
+}

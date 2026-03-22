@@ -1,0 +1,54 @@
+﻿services:
+  api:
+    build:
+      context: ./backend
+    env_file:
+      - ./backend/.env.example
+    environment:
+      DATABASE_URL: postgresql+psycopg://planner:planner@db:5432/planner
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_DIR: /data/uploads
+      RUN_INLINE_TASKS: "false"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/storage:/data/uploads
+    depends_on:
+      - db
+      - redis
+
+  worker:
+    build:
+      context: ./backend
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - ./backend/.env.example
+    environment:
+      DATABASE_URL: postgresql+psycopg://planner:planner@db:5432/planner
+      REDIS_URL: redis://redis:6379/0
+      STORAGE_DIR: /data/uploads
+      RUN_INLINE_TASKS: "false"
+    volumes:
+      - ./backend/storage:/data/uploads
+    depends_on:
+      - db
+      - redis
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: planner
+      POSTGRES_USER: planner
+      POSTGRES_PASSWORD: planner
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+volumes:
+  pgdata:
