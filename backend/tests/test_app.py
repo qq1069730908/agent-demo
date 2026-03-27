@@ -11,7 +11,7 @@ def auth_headers(client):
     return {'Authorization': f'Bearer {token}'}
 
 
-def wait_for_task_completion(client, task_id, headers, timeout_seconds=5):
+def wait_for_task_completion(client, task_id, headers, timeout_seconds=8):
     deadline = time.time() + timeout_seconds
     last_data = None
     while time.time() < deadline:
@@ -107,11 +107,19 @@ def test_campaign_generation_flow(client):
     chat_response = client.post(
         f'/reports/{report_id}/chat',
         headers=headers,
-        json={'prompt': '请把方案改得更适合油皮通勤场景，并补 3 个更种草的标题'},
+        json={'prompt': 'Adjust the plan for oily-skin commute scenes and add three stronger titles.'},
     )
     assert chat_response.status_code == 200
-    assert chat_response.json()['answer'].startswith('- ')
-    assert len(chat_response.json()['messages']) >= 2
+    assert chat_response.json()['task_type'] == 'followup_report'
+
+    followup_task = wait_for_task_completion(client, chat_response.json()['task_id'], headers)
+    assert followup_task['status'] == 'succeeded'
+    assert followup_task['result_payload']['version_id']
+    assert followup_task['result_payload']['answer'].startswith('- ')
+
+    updated_report = client.get(f'/reports/{report_id}', headers=headers)
+    assert updated_report.status_code == 200
+    assert len(updated_report.json()['chat_messages']) >= 2
 
     history_response = client.get('/reports/history', headers=headers)
     assert history_response.status_code == 200

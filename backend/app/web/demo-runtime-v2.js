@@ -1,8 +1,17 @@
-import { API_BASE, DEFAULT_DEMO, QUICK_PROMPTS, RATING_OPTIONS, ROUTES, STAGE_MAP, TEXT } from './demo-config.js?v=20260322bd';
+import { API_BASE, DEFAULT_DEMO, QUICK_PROMPTS, RATING_OPTIONS, STAGE_MAP, TEXT, createCopyRuntime } from './demo-config.js?v=20260324i';
+import { createViewState, getActivePage as getViewActivePage, getActiveReportTab as getViewActiveReportTab, getReportCardsPage, getRouteParam, hasOpenModal, isModalOpen, isPageActive, setModalOpen, setReportCardsPage, syncViewStateFromRoute } from './demo-view-state.js?v=20260324i';
+import { openCampaignPickerModal, closeCampaignPickerModal } from './demo-campaign-page.js?v=20260324i';
+import { createCampaignRenderer } from './demo-campaign-render.js?v=20260324i';
+import { handleFollowupRoute } from './demo-followup-page.js?v=20260324i';
+import { createKnowledgeRenderer } from './demo-knowledge-render.js?v=20260324i';
+import { handleKnowledgeRoute, resetKnowledgeSelection, showKnowledgeDetailView, showKnowledgeListView, toggleKnowledgeCreateModal } from './demo-knowledge-page.js?v=20260324i';
+import { handleReportRoute } from './demo-report-page.js?v=20260324i';
+import { createReportRenderer } from './demo-report-render.js?v=20260324i';
+import { DEFAULT_REPORT_TAB, navigateToRoute, readRouteState, resolveReportTab } from './demo-router.js?v=20260324i';
+import { renderActivePage, renderReportTabs, syncModalBodyClass } from './demo-ui-render.js?v=20260324i';
 
-const BUILD_VERSION = '20260322bd';
+const BUILD_VERSION = '20260324i';
 
-const REPORT_TABS = ['overview', 'cards', 'evidence', 'feedback'];
 const REPORT_CARDS_PER_PAGE = 1;
 
 const state = {
@@ -10,7 +19,7 @@ const state = {
   currentTask: null,
   currentReportId: '',
   currentReport: null,
-  currentFeedback: { items: [], summary: {} },
+  currentFeedback: { items: [], summary: {}, signals: {} },
   currentKnowledgeBaseId: '',
   currentKnowledgeBaseDetail: null,
   knowledgeTree: [],
@@ -18,18 +27,17 @@ const state = {
   campaignDocs: [],
   selectedDocumentIds: [],
   campaignPickerDraftIds: [],
-  campaignPickerOpen: false,
-  knowledgeCreateOpen: false,
   useKnowledgeEnhancement: false,
   campaignFilters: { baseIds: [], folderId: '', tagIds: [], keyword: '' },
   knowledgeListFilters: { keyword: '', status: 'all', tagId: '' },
   knowledgeDetailFilters: { keyword: '', folderId: '', tagId: '' },
-  currentRoute: { page: 'overview', params: new URLSearchParams() },
+  view: createViewState(),
   taskPoller: null,
   toastTimer: null,
   followupSubmitting: false,
-  reportCardsPage: 1,
 };
+
+const { t, format } = createCopyRuntime(TEXT);
 
 const el = {
   healthPill: document.getElementById('health-pill'),
@@ -94,11 +102,15 @@ const el = {
   taskStageLine: document.getElementById('task-stage-line'),
   taskProgressBar: document.getElementById('task-progress-bar'),
   taskErrorBox: document.getElementById('task-error-box'),
+  taskRetryBtn: document.getElementById('task-retry-btn'),
   reportTitleBox: document.getElementById('report-title-box'),
   reportSummaryBox: document.getElementById('report-summary-box'),
   reportShell: document.getElementById('report-shell'),
   openReportBtn: document.getElementById('open-report-btn'),
   reloadReportBtn: document.getElementById('reload-report-btn'),
+  reportExportMarkdownBtn: document.getElementById('report-export-md-btn'),
+  reportExportPdfBtn: document.getElementById('report-export-pdf-btn'),
+  reportExportBriefBtn: document.getElementById('report-export-brief-btn'),
   openFollowupBtn: document.getElementById('open-followup-btn'),
   reportHeroTitle: document.getElementById('report-hero-title'),
   reportHeroSummary: document.getElementById('report-hero-summary'),
@@ -134,7 +146,7 @@ const el = {
 export async function boot() {
   document.title = t('appTitle');
   applyStaticText();
-  applyInputCopy();
+  applyStaticAttributes();
   bindEvents();
   renderTaskState();
   renderOverviewReportCard();
@@ -145,20 +157,21 @@ export async function boot() {
   renderCampaignPickerSelectedSummary();
   renderKnowledgeBaseList();
   renderOverviewMetrics();
+  syncReportExportButtons();
   await checkHealth();
   await Promise.all([
     refreshKnowledgeTree().catch((error) => {
       console.error(error);
       renderKnowledgeBaseList();
       renderOverviewMetrics();
-      showToast('\u77e5\u8bc6\u5e93\u5217\u8868\u52a0\u8f7d\u5931\u8d25\uff0c\u4ecd\u53ef\u5148\u521b\u5efa\u77e5\u8bc6\u5e93\u3002', true);
+      showToast(t('knowledgeTreeLoadFailed'), true);
     }),
     refreshHistory().catch((error) => {
       console.error(error);
       renderHistory();
       renderFollowupSelect();
       renderOverviewMetrics();
-      showToast('\u65b9\u6848\u5217\u8868\u52a0\u8f7d\u5931\u8d25\uff0c\u53ef\u7a0d\u540e\u91cd\u8bd5\u3002', true);
+      showToast(t('historyLoadFailed'), true);
     }),
   ]);
   await handleRouteChange();
@@ -170,11 +183,22 @@ export async function boot() {
   });
 }
 
-function t(key, fallback = '') {
-  if (Object.prototype.hasOwnProperty.call(TEXT, key)) {
-    return TEXT[key];
-  }
-  return fallback || key;
+function getRoleLabel(role) {
+  return role === 'assistant' ? t('roleAssistant') : t('roleUser');
+}
+
+function getReportTabLabel(tab) {
+  const keys = { overview: 'reportTabOverview', cards: 'reportTabCards', evidence: 'reportTabEvidence', feedback: 'reportTabFeedback' };
+  return t(keys[tab] || 'reportTabOverview');
+}
+
+function getReportExportTypeLabel(formatName) {
+  const keys = {
+    md: 'reportExportMarkdownLabel',
+    pdf: 'reportExportPdfLabel',
+    brief: 'reportExportBriefLabel',
+  };
+  return t(keys[formatName] || 'reportExportMarkdownLabel');
 }
 
 function applyStaticText() {
@@ -184,15 +208,20 @@ function applyStaticText() {
   });
 }
 
-function applyInputCopy() {
-  if (el.campaignDocSearch) el.campaignDocSearch.placeholder = '\u641c\u7d22\u77e5\u8bc6\u5e93\u6587\u4ef6';
-  if (el.knowledgePreviewQuery) el.knowledgePreviewQuery.placeholder = '\u4f8b\u5982\uff1a\u901a\u52e4 \u7ef4\u7a33 \u8f7b\u8584';
-  if (el.followupInput) el.followupInput.placeholder = '\u4f8b\u5982\uff1a\u6539\u6210\u66f4\u9002\u5408\u6cb9\u76ae\u901a\u52e4\u573a\u666f\uff0c\u518d\u8865 3 \u4e2a\u66f4\u79cd\u8349\u7684\u6807\u9898';
-  if (el.knowledgeFolderForm?.elements?.name) el.knowledgeFolderForm.elements.name.placeholder = '\u8f93\u5165\u6587\u4ef6\u5939\u540d\u79f0';
-  if (el.knowledgeTagForm?.elements?.name) el.knowledgeTagForm.elements.name.placeholder = '\u8f93\u5165\u6807\u7b7e\u540d\u79f0';
-  if (el.knowledgeBaseNameInput) el.knowledgeBaseNameInput.placeholder = '\u8f93\u5165\u77e5\u8bc6\u5e93\u540d\u79f0';
-  if (el.knowledgeDocSearch) el.knowledgeDocSearch.placeholder = '\u641c\u7d22\u5f53\u524d\u77e5\u8bc6\u5e93\u6587\u4ef6';
-  if (el.knowledgeListSearch) el.knowledgeListSearch.placeholder = '\u641c\u7d22\u77e5\u8bc6\u5e93\u540d\u79f0 / \u54c1\u724c / \u4ea7\u54c1';
+function applyStaticAttributes() {
+  document.querySelectorAll('[data-placeholder]').forEach((node) => {
+    const key = node.dataset.placeholder;
+    node.setAttribute('placeholder', t(key));
+  });
+  document.querySelectorAll('[data-aria-label]').forEach((node) => {
+    const key = node.dataset.ariaLabel;
+    node.setAttribute('aria-label', t(key));
+  });
+}
+
+function renderFollowupError(error) {
+  if (!state.currentReport) return;
+  el.chatList.innerHTML = `<div class="empty-state">${escapeHtml(format('followupChatError', { message: error.message || t('genericRetryLater') }))}</div>`;
 }
 
 function bindEvents() {
@@ -225,11 +254,11 @@ function bindEvents() {
   el.campaignPickerConfirmBtn?.addEventListener('click', () => closeKnowledgePicker(true));
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    if (state.campaignPickerOpen) {
+    if (isModalOpen(state.view, 'campaignPickerOpen')) {
       closeKnowledgePicker(false);
       return;
     }
-    if (state.knowledgeCreateOpen) {
+    if (isModalOpen(state.view, 'knowledgeCreateOpen')) {
       toggleKnowledgeCreatePanel(false);
     }
   });
@@ -268,23 +297,33 @@ function bindEvents() {
 
   el.refreshHistoryBtn?.addEventListener('click', () => void refreshHistory());
   el.historyList?.addEventListener('click', handleHistoryListClick);
+  el.taskRetryBtn?.addEventListener('click', handleTaskRetry);
   el.openReportBtn?.addEventListener('click', () => {
     if (state.currentReportId) {
       navigate('report');
     } else {
-      showToast('当前还没有可查看的报告。', true);
+      showToast(t('reportNoViewable'), true);
     }
   });
   el.reloadReportBtn?.addEventListener('click', () => {
     if (state.currentReportId) {
       void loadReport(state.currentReportId, { navigateTo: false });
     } else {
-      showToast('当前还没有可加载的报告。', true);
+      showToast(t('reportNoLoadable'), true);
     }
+  });
+  el.reportExportMarkdownBtn?.addEventListener('click', () => {
+    void handleReportExport('md');
+  });
+  el.reportExportPdfBtn?.addEventListener('click', () => {
+    void handleReportExport('pdf');
+  });
+  el.reportExportBriefBtn?.addEventListener('click', () => {
+    void handleReportExport('brief');
   });
   el.reportTabButtons.forEach((button) => button.addEventListener('click', () => {
     const tab = button.dataset.reportTab || 'overview';
-    const reportId = state.currentRoute.params.get('report') || state.currentReportId || state.historyItems[0]?.id || '';
+    const reportId = getRouteParam(state.view, 'report') || state.currentReportId || state.historyItems[0]?.id || '';
     navigate('report', reportId ? { report: reportId, tab } : { tab });
   }));
   el.reportCardsSections?.addEventListener('click', handleReportCardPagerClick);
@@ -319,7 +358,8 @@ function bindEvents() {
   window.__demoHandleFollowupSubmit = handleFollowupButtonClick;
   window.__demoHandleFollowupProbe = (event) => {
     event?.preventDefault?.();
-    markFollowupDebug('\u70b9\u51fb\u63d0\u4ea4');
+    markFollowupDebug(t('followupDebugStageClickSubmit'));
+
   };
 
   document.addEventListener('click', (event) => {
@@ -336,39 +376,23 @@ function bindEvents() {
 }
 
 function navigate(route, params = {}) {
-  const query = new URLSearchParams();
-  Object.entries(params).forEach(([key, value]) => {
-    if (value !== undefined && value !== null && String(value).trim() !== '') {
-      query.set(key, value);
-    }
+  navigateToRoute(route, params, () => {
+    void handleRouteChange();
   });
-  const nextHash = `#${route}${query.toString() ? `?${query.toString()}` : ''}`;
-  if (window.location.hash === nextHash) {
-    void handleRouteChange();
-    return;
-  }
-  window.location.hash = nextHash;
-  window.setTimeout(() => {
-    void handleRouteChange();
-  }, 0);
 }
 
 function getRouteState() {
-  const raw = window.location.hash.replace('#', '').trim();
-  if (!raw) return { page: 'overview', params: new URLSearchParams() };
-  const [pagePart, query = ''] = raw.split('?');
-  const page = ROUTES.includes(pagePart) ? pagePart : 'overview';
-  return { page, params: new URLSearchParams(query) };
+  return readRouteState(window.location.hash);
 }
 
 async function handleRouteChange() {
   const route = getRouteState();
-  state.currentRoute = route;
-  renderRoute(route.page);
-  if (route.page !== 'campaign' && state.campaignPickerOpen) {
+  syncViewStateFromRoute(state.view, route, resolveReportTab(route));
+  renderRoute();
+  if (route.page !== 'campaign' && isModalOpen(state.view, 'campaignPickerOpen')) {
     closeKnowledgePicker(false);
   }
-  if (route.page !== 'knowledge' && state.knowledgeCreateOpen) {
+  if (route.page !== 'knowledge' && isModalOpen(state.view, 'knowledgeCreateOpen')) {
     toggleKnowledgeCreatePanel(false);
   }
   if (route.page === 'overview' || route.page === 'knowledge') {
@@ -396,54 +420,44 @@ async function handleRouteChange() {
     return;
   }
   if (route.page === 'report') {
-    renderReportTabState(route.params);
-    const reportId = route.params.get('report') || state.currentReportId || state.historyItems[0]?.id || '';
-    if (reportId) {
-      if (!state.currentReport || state.currentReportId !== reportId) {
-        await loadReport(reportId, { navigateTo: false });
-      } else {
-        renderReport(state.currentReport);
-      }
-    } else {
-      renderReport(null);
-    }
+    await handleReportRoute({
+      route,
+      currentReport: state.currentReport,
+      currentReportId: state.currentReportId,
+      historyItems: state.historyItems,
+      renderReportTabState,
+      loadReport,
+      renderReport,
+    });
     return;
   }
   if (route.page === 'followup') {
-    setFollowupStatus(`\u5df2\u8fdb\u5165\u8ffd\u95ee\u9875 \u00b7 ${BUILD_VERSION}`);
-    renderFollowupSelect();
-    const initialReportId = route.params.get('report') || state.currentReportId || state.historyItems[0]?.id || '';
-    if (initialReportId) {
-      el.followupReportSelect.value = initialReportId;
-      if (!state.currentReport || state.currentReportId !== initialReportId) {
-        await loadReport(initialReportId, { navigateTo: false });
-      } else {
-        renderFollowupSummary();
-      }
-    } else {
-      renderFollowupSummary();
-    }
+    await handleFollowupRoute({
+      route,
+      currentReport: state.currentReport,
+      currentReportId: state.currentReportId,
+      historyItems: state.historyItems,
+      followupReportSelect: el.followupReportSelect,
+      setFollowupStatus,
+      statusText: format('followupDebugEntered', { version: BUILD_VERSION }),
+      renderFollowupSelect,
+      renderFollowupSummary,
+      loadReport,
+    });
   }
 }
 
-function renderRoute(page) {
-  el.navLinks.forEach((item) => item.classList.toggle('is-active', item.dataset.route === page));
-  el.pageViews.forEach((view) => view.classList.toggle('is-active', view.dataset.page === page));
+function renderRoute(page = getViewActivePage(state.view)) {
+  renderActivePage(el.navLinks, el.pageViews, page);
 }
 
-function getActiveReportTab(params = state.currentRoute.params) {
-  const tab = params?.get('tab') || 'overview';
-  return REPORT_TABS.includes(tab) ? tab : 'overview';
+function getActiveReportTab() {
+  return getViewActiveReportTab(state.view);
 }
 
-function renderReportTabState(params = state.currentRoute.params) {
-  const activeTab = getActiveReportTab(params);
-  el.reportTabButtons.forEach((button) => {
-    button.classList.toggle('is-active', button.dataset.reportTab === activeTab);
-  });
-  el.reportTabPanels.forEach((panel) => {
-    panel.classList.toggle('hidden', panel.dataset.reportTabPanel !== activeTab);
-  });
+function renderReportTabState() {
+  const activeTab = getActiveReportTab();
+  renderReportTabs(el.reportTabButtons, el.reportTabPanels, activeTab);
 }
 
 async function checkHealth() {
@@ -473,9 +487,53 @@ async function request(path, options = {}) {
   const data = isJson ? await response.json() : await response.text();
   if (!response.ok) {
     const detail = typeof data === 'string' ? data : data.detail || data.message || JSON.stringify(data);
-    throw new Error(`?????${response.status} ${detail}`);
+    throw new Error(format('requestFailed', { status: response.status, detail }));
   }
   return data;
+}
+
+async function requestBlob(path, options = {}) {
+  const config = { method: 'GET', headers: {}, ...options };
+  const response = await fetch(`${API_BASE}${path}`, config);
+  if (!response.ok) {
+    const isJson = response.headers.get('content-type')?.includes('application/json');
+    const data = isJson ? await response.json() : await response.text();
+    const detail = typeof data === 'string' ? data : data.detail || data.message || JSON.stringify(data);
+    throw new Error(format('requestFailed', { status: response.status, detail }));
+  }
+  return {
+    blob: await response.blob(),
+    fileName: parseDownloadFileName(response),
+  };
+}
+
+function parseDownloadFileName(response) {
+  const disposition = response.headers.get('content-disposition') || '';
+  const encodedMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (encodedMatch?.[1]) {
+    try {
+      return decodeURIComponent(encodedMatch[1]);
+    } catch (_error) {}
+  }
+  const fallbackMatch = disposition.match(/filename="?([^";]+)"?/i);
+  return fallbackMatch?.[1] || '';
+}
+
+function downloadBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName || 'report';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function parseOptionalBoolean(rawValue) {
+  if (rawValue === 'true') return true;
+  if (rawValue === 'false') return false;
+  return null;
 }
 
 function showToast(message, isError = false) {
@@ -487,6 +545,21 @@ function showToast(message, isError = false) {
   state.toastTimer = window.setTimeout(() => {
     el.toast.classList.remove('is-visible');
   }, 2600);
+}
+
+function getReportExportButton(formatName) {
+  if (formatName === 'md') return el.reportExportMarkdownBtn;
+  if (formatName === 'pdf') return el.reportExportPdfBtn;
+  if (formatName === 'brief') return el.reportExportBriefBtn;
+  return null;
+}
+
+function syncReportExportButtons() {
+  const hasReport = Boolean(state.currentReportId);
+  [el.reportExportMarkdownBtn, el.reportExportPdfBtn, el.reportExportBriefBtn].forEach((button) => {
+    if (!button) return;
+    button.disabled = !hasReport;
+  });
 }
 
 function fillDemoData() {
@@ -527,6 +600,140 @@ function dedupe(values) {
 function sumFeedback(summary) {
   return Object.values(summary || {}).reduce((total, value) => total + Number(value || 0), 0);
 }
+
+const TASK_TYPE_LABEL_KEYS = {
+  generate_report: 'taskTypeGenerateReport',
+  followup_report: 'taskTypeFollowupReport',
+  reindex_knowledge_base: 'taskTypeReindexKnowledgeBase',
+};
+
+function normalizeTask(task) {
+  if (!task) return null;
+  return { ...task, id: task.id || task.task_id || '' };
+}
+
+function setCurrentTask(task) {
+  const normalized = normalizeTask(task);
+  state.currentTaskId = normalized?.id || '';
+  state.currentTask = normalized;
+  renderTaskState(normalized);
+}
+
+function isTaskActive(task) {
+  return Boolean(task && ['queued', 'retrying', 'processing'].includes(task.status));
+}
+
+function getTaskStageLabel(task) {
+  if (!task) return t('taskProcessing');
+  return STAGE_MAP[task.current_stage] || task.current_stage || t('taskProcessing');
+}
+
+function getTaskTypeLabel(task) {
+  if (!task) return '';
+  return t(TASK_TYPE_LABEL_KEYS[task.task_type] || 'taskTitle');
+}
+
+function buildTaskStageLine(task) {
+  if (!task) return t('taskWaiting');
+  const parts = [getTaskTypeLabel(task), getTaskStageLabel(task)];
+  if (task.status === 'retrying' && task.retry_after_seconds != null) {
+    parts.push(format('taskRetryAfter', { seconds: task.retry_after_seconds }));
+  } else if (['queued', 'retrying'].includes(task.status) && task.queue_position) {
+    parts.push(format('taskQueuePosition', { position: task.queue_position }));
+  }
+  return parts.filter(Boolean).join(' | ');
+}
+
+function buildTaskHint(task) {
+  if (!task) return t('taskNoError');
+  if (task.error_message) return task.error_message;
+  if (task.timeout_hint) return t('taskTimeoutHint');
+  if (task.can_retry) return t('taskCanRetryHint');
+  if (task.status === 'retrying' && task.retry_after_seconds != null) {
+    return format('taskRetryAfterHint', { seconds: task.retry_after_seconds });
+  }
+  if (['queued', 'retrying'].includes(task.status) && task.queue_position) {
+    return format('taskQueuePositionHint', { position: task.queue_position });
+  }
+  return t('taskNoError');
+}
+
+function setFollowupSubmittingState(isSubmitting) {
+  state.followupSubmitting = isSubmitting;
+  if (!el.followupBtn) return;
+  el.followupBtn.disabled = isSubmitting;
+  el.followupBtn.textContent = isSubmitting ? t('followupSubmitting') : t('followupBtn');
+}
+
+function isCurrentKnowledgeReindexTask(task) {
+  return Boolean(
+    task
+    && task.task_type === 'reindex_knowledge_base'
+    && isTaskActive(task)
+    && task.target_id === state.currentKnowledgeBaseId
+  );
+}
+
+function syncTaskActionButtons(task = state.currentTask) {
+  if (el.taskRetryBtn) {
+    const canRetry = Boolean(task?.can_retry);
+    el.taskRetryBtn.hidden = !canRetry;
+    el.taskRetryBtn.disabled = !canRetry;
+  }
+  if (el.knowledgeReindexBtn) {
+    const running = isCurrentKnowledgeReindexTask(task);
+    el.knowledgeReindexBtn.disabled = running;
+    el.knowledgeReindexBtn.textContent = running ? t('knowledgeReindexRunning') : t('knowledgeReindexBtn');
+  }
+}
+
+async function handleTaskSuccess(task) {
+  if (task.task_type === 'generate_report') {
+    await refreshHistory();
+    if (task.report_id) {
+      await loadReport(task.report_id, { navigateTo: true });
+    }
+    showToast(t('reportGeneratedToast'));
+    return;
+  }
+
+  if (task.task_type === 'followup_report') {
+    const reportId = task.report_id || task.result_payload?.report_id || task.target_id;
+    setFollowupSubmittingState(false);
+    if (el.followupInput) {
+      el.followupInput.value = '';
+    }
+    if (reportId) {
+      await loadReport(reportId, { navigateTo: false });
+    }
+    renderFollowupSummary();
+    await refreshHistory();
+    setFollowupStatus(t('followupGenerated'));
+    showToast(t('followupGenerated'));
+    return;
+  }
+
+  if (task.task_type === 'reindex_knowledge_base') {
+    await refreshKnowledgeTree();
+    if (state.currentKnowledgeBaseId === task.target_id) {
+      await loadKnowledgeBaseDetail(task.target_id);
+    }
+    const chunkCount = Number(task.result_payload?.chunk_count || 0);
+    showToast(format('knowledgeReindexDone', { chunkCount }));
+  }
+}
+
+function handleTaskFailure(task) {
+  const message = task.error_message || t('taskFailedFallback');
+  if (task.task_type === 'followup_report') {
+    setFollowupSubmittingState(false);
+    setFollowupStatus(message, true);
+    if (state.currentReport) {
+      renderFollowupError({ message });
+    }
+  }
+  showToast(message, true);
+}
 function flattenFolderDocuments(folder, base, parentPath = []) {
   const path = [...parentPath, folder.name];
   const docs = (folder.documents || []).map((document) => ({
@@ -552,8 +759,8 @@ function getAllDocumentsFromTree() {
       brand_name: item.knowledge_base.brand_name || '',
       product_name: item.knowledge_base.product_name || '',
       folder_id: '',
-      folder_name: '未归档',
-      folder_path: '未归档',
+      folder_name: t('folderUnfiled'),
+      folder_path: t('folderUnfiled'),
       base_is_active: item.knowledge_base.is_active,
     }));
     const folderDocs = (item.folders || []).flatMap((folder) => flattenFolderDocuments(folder, item));
@@ -578,6 +785,59 @@ function reconcileSelectedDocuments() {
   renderCampaignPickerSelectedSummary();
 }
 
+const {
+  renderKnowledgeListFilters,
+  renderKnowledgeBaseList,
+  renderKnowledgeDetail,
+  renderKnowledgeDetailFilters,
+  renderKnowledgeDocumentCards,
+  renderKnowledgeFolderTree,
+  renderKnowledgeTagList,
+} = createKnowledgeRenderer({
+  state,
+  el,
+  escapeHtml,
+  formatDate,
+  dedupe,
+  t,
+  format,
+});
+
+
+const {
+  searchCampaignDocuments,
+  renderCampaignFilters,
+  renderCampaignSelectedSummary,
+  renderCampaignPickerSelectedSummary,
+  renderCampaignDocResults,
+} = createCampaignRenderer({
+  state,
+  el,
+  escapeHtml,
+  truncateText,
+  dedupe,
+  getAllDocumentsFromTree,
+  getSelectedDocuments,
+  t,
+  format,
+});
+
+
+const { renderReport } = createReportRenderer({
+  state,
+  el,
+  escapeHtml,
+  formatDate,
+  truncateText,
+  sumFeedback,
+  getReportCardsPage: () => getReportCardsPage(state.view),
+  setReportCardsPage: (nextPage) => setReportCardsPage(state.view, nextPage),
+  RATING_OPTIONS,
+  renderReportTabState,
+  reportCardsPerPage: REPORT_CARDS_PER_PAGE,
+  t,
+  format,
+});
 async function refreshKnowledgeTree() {
   const data = await request('/knowledge-bases/tree');
   state.knowledgeTree = data.items || [];
@@ -587,270 +847,50 @@ async function refreshKnowledgeTree() {
   renderCampaignFilters();
   renderOverviewMetrics();
 
-  const routeBaseId = state.currentRoute.page === 'knowledge' ? state.currentRoute.params.get('base') || '' : '';
+  const routeBaseId = isPageActive(state.view, 'knowledge') ? getRouteParam(state.view, 'base') : '';
   if (routeBaseId) {
     if (getTreeBase(routeBaseId)) {
       await loadKnowledgeBaseDetail(routeBaseId);
-    } else if (state.currentRoute.page === 'knowledge') {
+    } else if (isPageActive(state.view, 'knowledge')) {
       navigate('knowledge');
     }
   }
 }
 
-function renderKnowledgeListFilters() {
-  const tags = dedupe(state.knowledgeTree.flatMap((item) => (item.tags || []).map((tag) => JSON.stringify({ id: tag.id, name: tag.name })))).map((item) => JSON.parse(item));
-  if (el.knowledgeListTag) {
-    el.knowledgeListTag.innerHTML = ['<option value="">全部标签</option>']
-      .concat(tags.map((tag) => `<option value="${tag.id}">${escapeHtml(tag.name)}</option>`))
-      .join('');
-    if (tags.every((tag) => tag.id !== state.knowledgeListFilters.tagId)) {
-      state.knowledgeListFilters.tagId = '';
-    }
-    el.knowledgeListTag.value = state.knowledgeListFilters.tagId;
-  }
-  if (el.knowledgeListStatus) el.knowledgeListStatus.value = state.knowledgeListFilters.status;
-  if (el.knowledgeListSearch) el.knowledgeListSearch.value = state.knowledgeListFilters.keyword;
-}
-
-function filterKnowledgeBases() {
-  const keyword = state.knowledgeListFilters.keyword.trim().toLowerCase();
-  return state.knowledgeTree.filter((item) => {
-    const base = item.knowledge_base;
-    if (state.knowledgeListFilters.status === 'active' && !base.is_active) return false;
-    if (state.knowledgeListFilters.status === 'inactive' && base.is_active) return false;
-    if (state.knowledgeListFilters.tagId && !(item.tags || []).some((tag) => tag.id === state.knowledgeListFilters.tagId)) return false;
-    if (!keyword) return true;
-    const haystack = [base.name, base.brand_name, base.product_name, base.workspace_title, base.description]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
-    return haystack.includes(keyword);
-  });
-}
-
 function syncModalBodyState() {
-  document.body.classList.toggle('modal-open', state.campaignPickerOpen || state.knowledgeCreateOpen);
+  syncModalBodyClass(document.body, hasOpenModal(state.view));
 }
 
 function toggleKnowledgeCreatePanel(forceVisible) {
-  if (!el.knowledgeCreateModal) return;
-  state.knowledgeCreateOpen = Boolean(forceVisible);
-  el.knowledgeCreateModal.hidden = !forceVisible;
-  if (forceVisible) {
-    window.setTimeout(() => el.knowledgeBaseNameInput?.focus(), 20);
-  } else {
-    el.knowledgeBaseForm?.reset();
-  }
-  syncModalBodyState();
-}
-
-function renderKnowledgeBaseList() {
-  const items = filterKnowledgeBases();
-  const cards = items.map((item) => {
-    const base = item.knowledge_base;
-    const statusLabel = base.is_active ? '已启用' : '已停用';
-    const identityParts = [base.brand_name, base.product_name].filter(Boolean);
-    return `
-      <article class="knowledge-base-card">
-        <div class="knowledge-base-card-top">
-          <div>
-            <h3>${escapeHtml(base.name)}</h3>
-            ${identityParts.length ? `<p>${escapeHtml(identityParts.join(' / '))}</p>` : ''}
-          </div>
-          <span class="filter-chip ${base.is_active ? 'is-active' : ''}">${statusLabel}</span>
-        </div>
-        <div class="knowledge-base-card-stats">
-          <span>文档 ${base.document_count}</span>
-          <span>文件夹 ${base.folder_count}</span>
-          <span>标签 ${base.tag_count}</span>
-        </div>
-        <div class="knowledge-base-card-meta">最近索引：${formatDate(base.last_indexed_at)}</div>
-        <div class="knowledge-base-card-actions">
-          <button class="secondary-btn fit-btn" type="button" data-base-action="open" data-base-id="${base.id}">进入详情</button>
-          <button class="danger-btn fit-btn" type="button" data-base-action="delete" data-base-id="${base.id}">删除知识库</button>
-        </div>
-      </article>
-    `;
+  toggleKnowledgeCreateModal({
+    forceVisible,
+    viewState: state.view,
+    elements: el,
+    setModalOpen,
+    syncModalBodyState,
+    focusNameInput: () => window.setTimeout(() => el.knowledgeBaseNameInput?.focus(), 20),
   });
-
-  el.knowledgeBaseList.innerHTML = `
-    <article class="knowledge-base-card knowledge-base-card--create" data-base-action="create">
-      <div class="knowledge-create-mark">+</div>
-      <h3>创建知识库</h3>
-      <p>沉淀品牌资料、案例与结构化文档。</p>
-      <button class="secondary-btn fit-btn" type="button" data-base-action="create">开始创建</button>
-    </article>
-    ${cards.join('') || '<div class="empty-state empty-state--large">当前还没有知识库，先创建一个本地知识库。</div>'}
-  `;
 }
 
 async function renderKnowledgeRouteState(baseId) {
-  if (baseId && getTreeBase(baseId)) {
-    await loadKnowledgeBaseDetail(baseId);
-    return;
-  }
-  state.currentKnowledgeBaseId = '';
-  state.currentKnowledgeBaseDetail = null;
-  el.knowledgeListView.hidden = false;
-  el.knowledgeDetailView.hidden = true;
-  renderKnowledgeListFilters();
-  renderKnowledgeBaseList();
+  await handleKnowledgeRoute({
+    baseId,
+    hasTreeBase: (nextBaseId) => Boolean(getTreeBase(nextBaseId)),
+    loadKnowledgeBaseDetail,
+    state,
+    elements: el,
+    renderKnowledgeListFilters,
+    renderKnowledgeBaseList,
+  });
 }
 
 async function loadKnowledgeBaseDetail(baseId) {
   const detail = await request(`/knowledge-bases/${baseId}`);
   state.currentKnowledgeBaseId = baseId;
   state.currentKnowledgeBaseDetail = detail;
-  el.knowledgeListView.hidden = true;
-  el.knowledgeDetailView.hidden = false;
+  showKnowledgeDetailView(el);
   renderKnowledgeDetail();
-}
-
-function renderKnowledgeDetail() {
-  const detail = state.currentKnowledgeBaseDetail;
-  if (!detail) return;
-  const base = detail.knowledge_base;
-  el.knowledgeActiveTitle.textContent = base.name;
-  const identityParts = [base.brand_name, base.product_name].filter(Boolean);
-  const metaParts = [
-    identityParts.length ? identityParts.join(' / ') : '',
-    `${detail.documents.length} 个文件`,
-    `${detail.folders.length} 个文件夹`,
-    `${detail.tags.length} 个标签`,
-    `最近索引 ${formatDate(base.last_indexed_at)}`,
-  ].filter(Boolean);
-  el.knowledgeActiveMeta.textContent = metaParts.join(' · ');
-  el.knowledgeToggleBtn.textContent = base.is_active ? '停用知识库' : '启用知识库';
-
-  if (el.knowledgeDocSearch) el.knowledgeDocSearch.value = state.knowledgeDetailFilters.keyword;
-  renderKnowledgeDetailFilters();
-  renderKnowledgeFolderTree();
-  renderKnowledgeTagList();
-  renderKnowledgeDocumentCards();
-}
-
-function renderKnowledgeDetailFilters() {
-  const detail = state.currentKnowledgeBaseDetail;
-  if (!detail) return;
-  const folderOptions = ['<option value="">全部文件夹</option>', '<option value="__unfiled__">未归档</option>']
-    .concat(detail.folders.map((folder) => `<option value="${folder.id}">${escapeHtml(folder.name)}</option>`));
-  const tagOptions = ['<option value="">全部标签</option>']
-    .concat(detail.tags.map((tag) => `<option value="${tag.id}">${escapeHtml(tag.name)}</option>`));
-  el.knowledgeDetailFolderFilter.innerHTML = folderOptions.join('');
-  el.knowledgeDetailTagFilter.innerHTML = tagOptions.join('');
-  if (!detail.folders.some((folder) => folder.id === state.knowledgeDetailFilters.folderId) && state.knowledgeDetailFilters.folderId !== '__unfiled__') {
-    state.knowledgeDetailFilters.folderId = '';
-  }
-  if (!detail.tags.some((tag) => tag.id === state.knowledgeDetailFilters.tagId)) {
-    state.knowledgeDetailFilters.tagId = '';
-  }
-  el.knowledgeDetailFolderFilter.value = state.knowledgeDetailFilters.folderId;
-  el.knowledgeDetailTagFilter.value = state.knowledgeDetailFilters.tagId;
-
-  el.knowledgeFolderParent.innerHTML = ['<option value="">根目录</option>']
-    .concat(detail.folders.map((folder) => `<option value="${folder.id}">${escapeHtml(folder.name)}</option>`))
-    .join('');
-}
-
-function filterKnowledgeDetailDocuments() {
-  const detail = state.currentKnowledgeBaseDetail;
-  if (!detail) return [];
-  const keyword = state.knowledgeDetailFilters.keyword.trim().toLowerCase();
-  return detail.documents.filter((document) => {
-    if (state.knowledgeDetailFilters.folderId === '__unfiled__' && document.folder_id) return false;
-    if (state.knowledgeDetailFilters.folderId && state.knowledgeDetailFilters.folderId !== '__unfiled__' && document.folder_id !== state.knowledgeDetailFilters.folderId) return false;
-    if (state.knowledgeDetailFilters.tagId && !(document.tags || []).some((tag) => tag.id === state.knowledgeDetailFilters.tagId)) return false;
-    if (!keyword) return true;
-    const haystack = [document.source_label, document.folder_name, document.source_type].filter(Boolean).join(' ').toLowerCase();
-    return haystack.includes(keyword);
-  });
-}
-
-function renderKnowledgeDocumentCards() {
-  const detail = state.currentKnowledgeBaseDetail;
-  const documents = filterKnowledgeDetailDocuments();
-  if (!detail) return;
-  if (!documents.length) {
-    el.knowledgeDocumentList.innerHTML = '<div class="empty-state">当前筛选条件下没有文件。</div>';
-    return;
-  }
-
-  el.knowledgeDocumentList.innerHTML = documents.map((document) => {
-    const folderOptions = ['<option value="">未归档</option>']
-      .concat(detail.folders.map((folder) => `<option value="${folder.id}" ${folder.id === document.folder_id ? 'selected' : ''}>${escapeHtml(folder.name)}</option>`));
-    const tagButtons = (detail.tags || []).map((tag) => {
-      const active = (document.tags || []).some((item) => item.id === tag.id);
-      return `<button class="doc-tag-chip ${active ? 'is-active' : ''}" type="button" data-tag-id="${tag.id}">${escapeHtml(tag.name)}</button>`;
-    }).join('');
-
-    return `
-      <article class="doc-card" data-doc-id="${document.id}">
-        <div class="doc-card-head">
-          <div>
-            <div class="doc-card-title">${escapeHtml(document.source_label)}</div>
-            <div class="doc-card-meta">${escapeHtml(document.source_type)} · ${escapeHtml(document.folder_name || '未归档')} · ${document.chunk_count} 个 chunk</div>
-          </div>
-          <label class="doc-active-toggle">
-            <input class="doc-active-checkbox" type="checkbox" ${document.is_active ? 'checked' : ''} />
-            <span>${document.is_active ? '已启用' : '已停用'}</span>
-          </label>
-        </div>
-        <div class="doc-card-tools">
-          <label>
-            <span class="field-label">移动到文件夹</span>
-            <select class="text-input text-select doc-folder-select">${folderOptions.join('')}</select>
-          </label>
-          <div>
-            <div class="field-label">标签</div>
-            <div class="filter-chip-row doc-tag-group">${tagButtons || '<span class="muted-inline">当前没有标签</span>'}</div>
-          </div>
-        </div>
-        <div class="doc-card-foot">
-          <span class="doc-card-footnote">创建于 ${formatDate(document.created_at)}</span>
-          <button class="secondary-btn fit-btn doc-save-btn" type="button">保存设置</button>
-        </div>
-      </article>
-    `;
-  }).join('');
-}
-
-function buildFolderTree(folders, parentId = null) {
-  return folders
-    .filter((folder) => (folder.parent_id || null) === parentId)
-    .map((folder) => ({ ...folder, children: buildFolderTree(folders, folder.id) }));
-}
-
-function renderFolderTreeNodes(nodes) {
-  if (!nodes.length) {
-    return '<div class="empty-state">当前还没有文件夹。</div>';
-  }
-  return nodes.map((node) => `
-    <div class="folder-tree-item">
-      <div class="folder-tree-row">
-        <span>${escapeHtml(node.name)}</span>
-        <div class="folder-tree-actions">
-          <button type="button" class="text-btn text-btn--inline" data-folder-action="rename" data-folder-id="${node.id}">重命名</button>
-          <button type="button" class="text-btn text-btn--inline danger-inline" data-folder-action="delete" data-folder-id="${node.id}">删除</button>
-        </div>
-      </div>
-      ${node.children.length ? `<div class="folder-tree-children">${renderFolderTreeNodes(node.children)}</div>` : ''}
-    </div>
-  `).join('');
-}
-
-function renderKnowledgeFolderTree() {
-  const detail = state.currentKnowledgeBaseDetail;
-  if (!detail) return;
-  const tree = buildFolderTree(detail.folders || []);
-  el.knowledgeFolderTree.innerHTML = renderFolderTreeNodes(tree);
-}
-
-function renderKnowledgeTagList() {
-  const detail = state.currentKnowledgeBaseDetail;
-  if (!detail) return;
-  el.knowledgeTagList.innerHTML = (detail.tags || []).length
-    ? detail.tags.map((tag) => `<span class="filter-chip">${escapeHtml(tag.name)}</span>`).join('')
-    : '<div class="empty-state">当前还没有标签。</div>';
+  syncTaskActionButtons();
 }
 
 async function handleKnowledgeBaseCreate(event) {
@@ -858,7 +898,7 @@ async function handleKnowledgeBaseCreate(event) {
   const form = event.currentTarget;
   const name = form.elements.name.value.trim();
   if (!name) {
-    showToast('\u8bf7\u8f93\u5165\u77e5\u8bc6\u5e93\u540d\u79f0\u3002', true);
+    showToast(t('knowledgeBaseNameRequired'), true);
     el.knowledgeBaseNameInput?.focus();
     return;
   }
@@ -869,7 +909,7 @@ async function handleKnowledgeBaseCreate(event) {
   try {
     if (submitButton) {
       submitButton.disabled = true;
-      submitButton.textContent = '\u521b\u5efa\u4e2d...';
+      submitButton.textContent = t('knowledgeCreating');
     }
     const response = await request('/knowledge-bases', {
       method: 'POST',
@@ -878,10 +918,11 @@ async function handleKnowledgeBaseCreate(event) {
     await refreshKnowledgeTree();
     toggleKnowledgeCreatePanel(false);
     navigate('knowledge', { base: response.knowledge_base.id });
-    showToast('\u77e5\u8bc6\u5e93\u5df2\u521b\u5efa\u3002');
+    showToast(t('knowledgeCreatedToast'));
+
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   } finally {
@@ -914,7 +955,7 @@ function handleKnowledgeBaseListClick(event) {
     return;
   }
   if (action === 'delete' && baseId) {
-    if (!window.confirm('删除知识库会移除该库的文件、文件夹、标签和索引，且无法恢复，确认继续吗？')) {
+    if (!window.confirm(t('knowledgeDeleteConfirm'))) {
       return;
     }
     void deleteKnowledgeBase(baseId);
@@ -930,20 +971,19 @@ async function deleteKnowledgeBase(baseId) {
       navigate('knowledge');
     }
     await refreshKnowledgeTree();
-    showToast('知识库已删除。');
+    showToast(t('knowledgeDeleted'));
+
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   }
 }
 
 function handleKnowledgeBackToList() {
-  state.currentKnowledgeBaseId = '';
-  state.currentKnowledgeBaseDetail = null;
-  el.knowledgeListView.hidden = false;
-  el.knowledgeDetailView.hidden = true;
+  resetKnowledgeSelection(state);
+  showKnowledgeListView(el);
   renderKnowledgeListFilters();
   renderKnowledgeBaseList();
   navigate('knowledge');
@@ -951,7 +991,7 @@ function handleKnowledgeBackToList() {
 
 async function handleKnowledgeDelete() {
   if (!state.currentKnowledgeBaseId) return;
-  if (!window.confirm('删除知识库会移除该库的全部文件、文件夹、标签和索引，且无法恢复，确认继续吗？')) {
+  if (!window.confirm(t('knowledgeDeleteAllConfirm'))) {
     return;
   }
   await deleteKnowledgeBase(state.currentKnowledgeBaseId);
@@ -967,10 +1007,11 @@ async function handleKnowledgeToggle() {
     });
     await refreshKnowledgeTree();
     await loadKnowledgeBaseDetail(state.currentKnowledgeBaseId);
-    showToast(nextState ? '知识库已启用。' : '知识库已停用。');
+    showToast(nextState ? t('knowledgeEnabledToast') : t('knowledgeDisabledToast'));
+
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   }
@@ -979,13 +1020,14 @@ async function handleKnowledgeToggle() {
 async function handleKnowledgeReindex() {
   if (!state.currentKnowledgeBaseId) return;
   try {
-    const result = await request(`/knowledge-bases/${state.currentKnowledgeBaseId}/reindex`, { method: 'POST' });
-    await refreshKnowledgeTree();
-    await loadKnowledgeBaseDetail(state.currentKnowledgeBaseId);
-    showToast(`重建完成，共写入 ${result.chunk_count} 个 chunk。`);
+    const task = normalizeTask(await request(`/knowledge-bases/${state.currentKnowledgeBaseId}/reindex`, { method: 'POST' }));
+    setCurrentTask(task);
+    syncTaskActionButtons(task);
+    startTaskPolling(task.id);
+    showToast(buildTaskStageLine(task));
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   }
@@ -1001,10 +1043,11 @@ async function handleKnowledgeUpload(event) {
     event.target.value = '';
     await refreshKnowledgeTree();
     await loadKnowledgeBaseDetail(state.currentKnowledgeBaseId);
-    showToast('文件已上传并写入知识库。');
+    showToast(t('knowledgeUploadDone'));
+
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   }
@@ -1025,10 +1068,11 @@ async function handleFolderCreate(event) {
     form.reset();
     await refreshKnowledgeTree();
     await loadKnowledgeBaseDetail(state.currentKnowledgeBaseId);
-    showToast('文件夹已创建。');
+    showToast(t('folderCreated'));
+
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   }
@@ -1041,21 +1085,24 @@ async function handleFolderTreeClick(event) {
   const action = button.dataset.folderAction;
   try {
     if (action === 'rename') {
-      const nextName = window.prompt('请输入新的文件夹名称');
+      const nextName = window.prompt(t('folderRenamePrompt'));
+
       if (!nextName) return;
       await request(`/knowledge-folders/${folderId}`, { method: 'PATCH', json: { name: nextName.trim() } });
-      showToast('文件夹已重命名。');
+      showToast(t('folderRenamed'));
+
     }
     if (action === 'delete') {
-      if (!window.confirm('只允许删除空文件夹，确认继续吗？')) return;
+      if (!window.confirm(t('folderDeleteConfirm'))) return;
       await request(`/knowledge-folders/${folderId}`, { method: 'DELETE' });
-      showToast('文件夹已删除。');
+      showToast(t('folderDeleted'));
+
     }
     await refreshKnowledgeTree();
     await loadKnowledgeBaseDetail(state.currentKnowledgeBaseId);
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   }
@@ -1073,10 +1120,11 @@ async function handleTagCreate(event) {
     form.reset();
     await refreshKnowledgeTree();
     await loadKnowledgeBaseDetail(state.currentKnowledgeBaseId);
-    showToast('标签已创建。');
+    showToast(t('tagCreated'));
+
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   }
@@ -1095,13 +1143,13 @@ async function handleKnowledgePreview() {
           <article class="preview-hit">
             <div class="doc-card-title">${escapeHtml(item.source_label)}</div>
             <p>${escapeHtml(item.text)}</p>
-            <div class="doc-card-footnote">相关度 ${Number(item.score || 0).toFixed(3)}</div>
+            <div class="doc-card-footnote">${escapeHtml(format('previewScore', { score: Number(item.score || 0).toFixed(3) }))}</div>
           </article>
         `).join('')
-      : '<div class="empty-state">当前查询暂无命中结果。</div>';
+      : `<div class="empty-state">${escapeHtml(t('previewEmpty'))}</div>`;
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   }
@@ -1127,125 +1175,38 @@ async function handleKnowledgeDocumentClick(event) {
     });
     await refreshKnowledgeTree();
     await loadKnowledgeBaseDetail(state.currentKnowledgeBaseId);
-    showToast('文档设置已保存。');
+    showToast(t('docSettingsSaved'));
+
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   }
 }
 
-function renderCampaignFilters() {
-  const activeBases = state.knowledgeTree.filter((item) => item.knowledge_base.is_active);
-  state.campaignFilters.baseIds = state.campaignFilters.baseIds.filter((baseId) => activeBases.some((item) => item.knowledge_base.id === baseId));
-
-  el.campaignBaseFilters.innerHTML = activeBases.length
-    ? activeBases.map((item) => {
-        const active = state.campaignFilters.baseIds.includes(item.knowledge_base.id);
-        return `<button class="filter-chip ${active ? 'is-active' : ''}" type="button" data-base-id="${item.knowledge_base.id}">${escapeHtml(item.knowledge_base.name)}</button>`;
-      }).join('')
-    : '<div class="empty-state">当前没有可用知识库。</div>';
-
-  const docs = getAllDocumentsFromTree().filter((item) => item.base_is_active && (!state.campaignFilters.baseIds.length || state.campaignFilters.baseIds.includes(item.knowledge_base_id)));
-  const folders = dedupe(docs.filter((item) => item.folder_id).map((item) => JSON.stringify({ id: item.folder_id, name: item.folder_name }))).map((item) => JSON.parse(item));
-  el.campaignFolderFilter.innerHTML = ['<option value="">全部文件夹</option>', '<option value="__unfiled__">未归档</option>']
-    .concat(folders.map((folder) => `<option value="${folder.id}">${escapeHtml(folder.name)}</option>`))
-    .join('');
-  if (![...folders.map((item) => item.id), '', '__unfiled__'].includes(state.campaignFilters.folderId)) {
-    state.campaignFilters.folderId = '';
+async function handleTaskRetry() {
+  if (!state.currentTask?.can_retry) return;
+  const previousTask = state.currentTask;
+  try {
+    if (el.taskRetryBtn) {
+      el.taskRetryBtn.disabled = true;
+    }
+    const task = normalizeTask(await request(`/tasks/${previousTask.id}/retry`, { method: 'POST' }));
+    setCurrentTask(task);
+    if (task.task_type === 'followup_report') {
+      setFollowupSubmittingState(true);
+      setFollowupStatus(buildTaskStageLine(task));
+    }
+    syncTaskActionButtons(task);
+    startTaskPolling(task.id);
+    showToast(buildTaskStageLine(task));
+  } catch (error) {
+    syncTaskActionButtons(previousTask);
+    showToast(error.message, true);
   }
-  el.campaignFolderFilter.value = state.campaignFilters.folderId;
-
-  const tags = dedupe(docs.flatMap((item) => (item.tags || []).map((tag) => JSON.stringify({ id: tag.id, name: tag.name })))).map((item) => JSON.parse(item));
-  state.campaignFilters.tagIds = state.campaignFilters.tagIds.filter((tagId) => tags.some((tag) => tag.id === tagId));
-  el.campaignTagFilters.innerHTML = tags.length
-    ? tags.map((tag) => {
-        const active = state.campaignFilters.tagIds.includes(tag.id);
-        return `<button class="filter-chip ${active ? 'is-active' : ''}" type="button" data-tag-id="${tag.id}">${escapeHtml(tag.name)}</button>`;
-      }).join('')
-    : '<div class="empty-state">当前筛选范围下没有标签。</div>';
 }
 
-function searchCampaignDocuments() {
-  const keyword = state.campaignFilters.keyword.trim().toLowerCase();
-  return getAllDocumentsFromTree().filter((document) => {
-    if (!document.base_is_active || !document.is_active) return false;
-    if (state.campaignFilters.baseIds.length && !state.campaignFilters.baseIds.includes(document.knowledge_base_id)) return false;
-    if (state.campaignFilters.folderId === '__unfiled__' && document.folder_id) return false;
-    if (state.campaignFilters.folderId && state.campaignFilters.folderId !== '__unfiled__' && document.folder_id !== state.campaignFilters.folderId) return false;
-    if (state.campaignFilters.tagIds.length && !state.campaignFilters.tagIds.every((tagId) => (document.tags || []).some((tag) => tag.id === tagId))) return false;
-    if (!keyword) return true;
-    const haystack = [document.source_label, document.knowledge_base_name, document.folder_name, document.brand_name, document.product_name]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase();
-    return haystack.includes(keyword);
-  });
-}
-
-function renderCampaignSelectedSummary() {
-  el.openKnowledgePickerBtn.disabled = !state.useKnowledgeEnhancement;
-  el.clearSelectedDocsBtn.disabled = !state.useKnowledgeEnhancement || !state.selectedDocumentIds.length;
-  if (!state.useKnowledgeEnhancement) {
-    el.campaignSelectedSummary.textContent = '未启用知识库增强。';
-    return;
-  }
-  const selected = getSelectedDocuments();
-  if (!selected.length) {
-    el.campaignSelectedSummary.textContent = '已启用知识库增强，但尚未选择文件。';
-    return;
-  }
-  const groups = Object.values(selected.reduce((acc, item) => {
-    acc[item.knowledge_base_id] ||= { name: item.knowledge_base_name, items: [] };
-    acc[item.knowledge_base_id].items.push(item);
-    return acc;
-  }, {}));
-  el.campaignSelectedSummary.innerHTML = groups.map((group) => `
-    <div class="key-line">
-      <div class="key-line-title">${escapeHtml(group.name)}</div>
-      <div>${group.items.map((item) => escapeHtml(item.source_label)).join('、')}</div>
-    </div>
-  `).join('');
-}
-
-function renderCampaignPickerSelectedSummary() {
-  const draftSet = new Set(state.campaignPickerDraftIds);
-  const selected = getAllDocumentsFromTree().filter((item) => draftSet.has(item.id));
-  el.campaignPickerSelectedCount.textContent = String(selected.length);
-  el.campaignPickerSelectedList.innerHTML = selected.length
-    ? selected.map((item) => `
-        <div class="key-line key-line--compact">
-          <div class="key-line-title">${escapeHtml(item.knowledge_base_name)}</div>
-          <div class="key-line-copy">${escapeHtml(item.source_label)}</div>
-        </div>
-      `).join('')
-    : '<div class="empty-state">当前还没有选择文件。</div>';
-}
-
-function renderCampaignDocResults() {
-  const selectedSet = new Set(state.campaignPickerDraftIds);
-  if (!state.campaignDocs.length) {
-    el.campaignDocResults.innerHTML = '<div class="empty-state empty-state--large">当前筛选条件下没有可用文件。</div>';
-    return;
-  }
-  el.campaignDocResults.innerHTML = state.campaignDocs.map((document) => {
-    const active = selectedSet.has(document.id);
-    return `
-      <article class="doc-card doc-card--picker">
-        <div class="doc-card-head">
-          <div>
-            <div class="doc-card-title">${escapeHtml(document.source_label)}</div>
-            <div class="doc-card-meta">${escapeHtml(document.knowledge_base_name)} · ${escapeHtml(document.folder_name || '未归档')} · ${document.chunk_count} 个 chunk</div>
-          </div>
-          <button class="secondary-btn fit-btn select-doc-btn ${active ? 'is-active' : ''}" type="button" data-doc-id="${document.id}">${active ? '已选择' : '选择'}</button>
-        </div>
-        <p class="doc-card-footnote">${escapeHtml(document.brand_name || '')} ${document.product_name ? `/ ${escapeHtml(document.product_name)}` : ''}</p>
-        <div class="filter-chip-row">${(document.tags || []).map((tag) => `<span class="filter-chip">${escapeHtml(tag.name)}</span>`).join('')}</div>
-      </article>
-    `;
-  }).join('');
-}
 
 async function refreshCampaignDocumentSearch() {
   state.campaignFilters.keyword = el.campaignDocSearch.value.trim();
@@ -1256,30 +1217,36 @@ async function refreshCampaignDocumentSearch() {
 
 function openKnowledgePicker() {
   if (!state.useKnowledgeEnhancement) {
-    showToast('请先开启知识库增强。', true);
+    showToast(t('campaignNeedEnhancement'), true);
     return;
   }
   if (!state.knowledgeTree.filter((item) => item.knowledge_base.is_active).length) {
-    showToast('当前没有可用知识库，请先创建知识库并上传文件。', true);
+    showToast(t('campaignNeedBasesToast'), true);
     navigate('knowledge');
     return;
   }
-  state.campaignPickerDraftIds = [...state.selectedDocumentIds];
-  state.campaignPickerOpen = true;
-  el.campaignPickerModal.hidden = false;
-  syncModalBodyState();
-  renderCampaignFilters();
-  void refreshCampaignDocumentSearch();
+  void openCampaignPickerModal({
+    state,
+    viewState: state.view,
+    elements: el,
+    setModalOpen,
+    syncModalBodyState,
+    renderCampaignFilters,
+    refreshCampaignDocumentSearch,
+  });
 }
 
 function closeKnowledgePicker(shouldCommit) {
-  if (shouldCommit) {
-    state.selectedDocumentIds = dedupe([...state.campaignPickerDraftIds]);
-    renderCampaignSelectedSummary();
-  }
-  state.campaignPickerOpen = false;
-  el.campaignPickerModal.hidden = true;
-  syncModalBodyState();
+  closeCampaignPickerModal({
+    shouldCommit,
+    state,
+    dedupe,
+    viewState: state.view,
+    elements: el,
+    setModalOpen,
+    syncModalBodyState,
+    renderCampaignSelectedSummary,
+  });
 }
 
 function clearSelectedDocuments() {
@@ -1351,18 +1318,17 @@ async function handleGenerate(event) {
   };
   try {
     el.generateBtn.disabled = true;
-    el.generateBtn.textContent = '正在创建任务...';
+    el.generateBtn.textContent = t('generateTaskCreating');
     const campaign = await request('/campaigns', { method: 'POST', json: payload });
-    const task = await request(`/campaigns/${campaign.id}/generate`, { method: 'POST' });
-    state.currentTaskId = task.task_id;
-    state.currentTask = task;
-    renderTaskState(task);
+    const task = normalizeTask(await request(`/campaigns/${campaign.id}/generate`, { method: 'POST' }));
+    setCurrentTask(task);
     navigate('overview');
-    startTaskPolling(task.task_id);
-    showToast('任务已创建，正在进入生成流程。');
+    startTaskPolling(task.id);
+    showToast(t('taskCreatedEntering'));
+
   } catch (error) {
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
   } finally {
@@ -1371,45 +1337,72 @@ async function handleGenerate(event) {
   }
 }
 
-function startTaskPolling(taskId) {
+function stopTaskPolling() {
   window.clearInterval(state.taskPoller);
-  state.taskPoller = window.setInterval(async () => {
+  state.taskPoller = null;
+}
+
+function startTaskPolling(taskId) {
+  stopTaskPolling();
+  let polling = false;
+
+  const tick = async () => {
+    if (polling) return;
+    polling = true;
     try {
-      const task = await request(`/tasks/${taskId}`);
-      state.currentTask = task;
-      renderTaskState(task);
-      if (task.status === 'succeeded') {
-        window.clearInterval(state.taskPoller);
-        await refreshHistory();
-        if (task.report_id) {
-          await loadReport(task.report_id, { navigateTo: true });
-        }
-        showToast('报告已生成。');
+      const task = normalizeTask(await request(`/tasks/${taskId}`));
+      setCurrentTask(task);
+
+      if (task.task_type === 'followup_report' && isTaskActive(task)) {
+        setFollowupSubmittingState(true);
+        setFollowupStatus(buildTaskStageLine(task));
       }
+
+      if (task.status === 'succeeded') {
+        stopTaskPolling();
+        await handleTaskSuccess(task);
+        return;
+      }
+
       if (task.status === 'failed') {
-        window.clearInterval(state.taskPoller);
-        showToast(task.error_message || '任务执行失败。', true);
+        stopTaskPolling();
+        handleTaskFailure(task);
       }
     } catch (error) {
-      window.clearInterval(state.taskPoller);
+      stopTaskPolling();
+      if (state.currentTask?.task_type === 'followup_report') {
+        setFollowupSubmittingState(false);
+      }
+      syncTaskActionButtons(state.currentTask);
       showToast(error.message, true);
+    } finally {
+      polling = false;
     }
+  };
+
+  void tick();
+  state.taskPoller = window.setInterval(() => {
+    void tick();
   }, 900);
 }
 
 function renderTaskState(task = state.currentTask) {
-  if (!task) {
+  const currentTask = normalizeTask(task);
+  if (!currentTask) {
     el.taskProgressValue.textContent = '0%';
-    el.taskStageLine.textContent = '等待创建任务。';
+    el.taskStageLine.textContent = t('taskWaiting');
     el.taskProgressBar.style.width = '0%';
-    el.taskErrorBox.textContent = '暂无错误提示。';
+    el.taskErrorBox.textContent = t('taskNoError');
+    syncTaskActionButtons(null);
     return;
   }
-  el.taskProgressValue.textContent = `${task.progress || 0}%`;
-  el.taskStageLine.textContent = STAGE_MAP[task.current_stage] || task.current_stage || '处理中';
-  el.taskProgressBar.style.width = `${task.progress || 0}%`;
-  el.taskErrorBox.textContent = task.error_message || '暂无错误提示。';
+  el.taskProgressValue.textContent = `${currentTask.progress || 0}%`;
+  el.taskStageLine.textContent = buildTaskStageLine(currentTask);
+  el.taskProgressBar.style.width = `${currentTask.progress || 0}%`;
+  el.taskErrorBox.textContent = buildTaskHint(currentTask);
+  syncTaskActionButtons(currentTask);
 }
+
 
 function renderOverviewMetrics() {
   el.overviewBaseCount.textContent = String(state.knowledgeTree.length);
@@ -1420,13 +1413,44 @@ function renderOverviewMetrics() {
 
 function renderOverviewReportCard() {
   if (!state.currentReport) {
-    el.reportTitleBox.textContent = '暂未加载报告。';
-    el.reportSummaryBox.textContent = '生成任务完成后可在此查看报告摘要。';
+    el.reportTitleBox.textContent = t('reportTitleEmpty');
+    el.reportSummaryBox.textContent = t('reportSummaryHint');
     return;
   }
   el.reportTitleBox.textContent = state.currentReport.title;
-  el.reportSummaryBox.textContent = state.currentReport.payload?.summary || '暂无摘要。';
+  el.reportSummaryBox.textContent = state.currentReport.payload?.summary || t('reportSummaryEmpty');
 }
+
+async function handleReportExport(formatName) {
+  if (!state.currentReportId) {
+    showToast(t('reportNoLoadable'), true);
+    return;
+  }
+
+  const button = getReportExportButton(formatName);
+  const exportLabel = getReportExportTypeLabel(formatName);
+  if (button?.dataset.loading === 'true') return;
+
+  try {
+    if (button) {
+      button.disabled = true;
+      button.dataset.loading = 'true';
+    }
+    showToast(format('reportExporting', { type: exportLabel }));
+    const { blob, fileName } = await requestBlob(`/reports/${state.currentReportId}/export?format=${encodeURIComponent(formatName)}`);
+    const extension = formatName === 'brief' ? 'html' : formatName;
+    downloadBlob(blob, fileName || `report.${extension}`);
+    showToast(format('reportExportDone', { type: exportLabel }));
+  } catch (error) {
+    showToast(error?.message || format('reportExportFailed', { type: exportLabel }), true);
+  } finally {
+    if (button) {
+      button.dataset.loading = 'false';
+    }
+    syncReportExportButtons();
+  }
+}
+
 async function refreshHistory() {
   const data = await request('/reports/history');
   state.historyItems = data.items || [];
@@ -1437,7 +1461,7 @@ async function refreshHistory() {
 
 function renderHistory() {
   if (!state.historyItems.length) {
-    el.historyList.innerHTML = '<div class="empty-state">暂无历史方案。</div>';
+    el.historyList.innerHTML = `<div class="empty-state">${escapeHtml(t('historyEmpty'))}</div>`;
     return;
   }
   el.historyList.innerHTML = state.historyItems.map((item) => `
@@ -1452,9 +1476,9 @@ function renderHistory() {
           </div>
         </div>
         <div class="history-actions">
-          <button type="button" class="history-action" data-history-action="open" data-report-id="${item.id}">打开报告</button>
-          <button type="button" class="history-action" data-history-action="followup" data-report-id="${item.id}">追问优化</button>
-          <button type="button" class="history-action danger-btn" data-history-action="delete" data-report-id="${item.id}">删除</button>
+          <button type="button" class="history-action" data-history-action="open" data-report-id="${item.id}">${escapeHtml(t('historyActionOpen'))}</button>
+          <button type="button" class="history-action" data-history-action="followup" data-report-id="${item.id}">${escapeHtml(t('historyActionFollowup'))}</button>
+          <button type="button" class="history-action danger-btn" data-history-action="delete" data-report-id="${item.id}">${escapeHtml(t('historyActionDelete'))}</button>
         </div>
       </div>
     </article>
@@ -1476,7 +1500,7 @@ async function handleHistoryListClick(event) {
     return;
   }
   if (action === 'delete') {
-    if (!window.confirm('删除后将清空这条方案链路对应的报告、任务和活动数据，确认继续吗？')) {
+    if (!window.confirm(t('historyDeleteConfirm'))) {
       return;
     }
     try {
@@ -1484,12 +1508,14 @@ async function handleHistoryListClick(event) {
       if (state.currentReportId === reportId) {
         state.currentReportId = '';
         state.currentReport = null;
-        state.currentFeedback = { items: [], summary: {} };
+        state.currentFeedback = { items: [], summary: {}, signals: {} };
         renderReport(null);
+        syncReportExportButtons();
         renderOverviewReportCard();
       }
       await refreshHistory();
-      showToast('方案已删除。');
+      showToast(t('historyDeleted'));
+
     } catch (error) {
       showToast(error.message, true);
     }
@@ -1500,19 +1526,19 @@ async function loadReport(reportId, options = {}) {
   const report = await request(`/reports/${reportId}`);
   state.currentReportId = reportId;
   state.currentReport = report;
-  state.reportCardsPage = 1;
+  setReportCardsPage(state.view, 1);
   await refreshFeedback(reportId);
   renderReport(report);
+  syncReportExportButtons();
   renderOverviewReportCard();
   renderFollowupSelect();
   renderFollowupSummary();
   renderOverviewMetrics();
   if (options.navigateTo !== false) {
-    const activeTab = state.currentRoute.page === 'report' ? getActiveReportTab() : 'overview';
+    const activeTab = isPageActive(state.view, 'report') ? getActiveReportTab() : DEFAULT_REPORT_TAB;
     el.reportTabButtons.forEach((button) => {
       const tab = button.dataset.reportTab || 'overview';
-      const labels = { overview: '\u6982\u89c8', cards: '\u7b14\u8bb0\u5361', evidence: '\u8bc1\u636e', feedback: '\u53cd\u9988' };
-      button.textContent = labels[tab] || button.textContent;
+      button.textContent = getReportTabLabel(tab);
     });
     navigate('report', { report: reportId, tab: activeTab });
   }
@@ -1528,11 +1554,11 @@ function handleReportCardPagerClick(event) {
   if (pageButton) {
     const nextPage = Number(pageButton.dataset.notePage || 1);
     if (!Number.isFinite(nextPage)) return;
-    state.reportCardsPage = Math.min(Math.max(nextPage, 1), totalPages);
+    setReportCardsPage(state.view, Math.min(Math.max(nextPage, 1), totalPages));
   } else if (navButton?.dataset.notePageNav === 'prev') {
-    state.reportCardsPage = Math.max(1, (state.reportCardsPage || 1) - 1);
+    setReportCardsPage(state.view, Math.max(1, getReportCardsPage(state.view) - 1));
   } else if (navButton?.dataset.notePageNav === 'next') {
-    state.reportCardsPage = Math.min(totalPages, (state.reportCardsPage || 1) + 1);
+    setReportCardsPage(state.view, Math.min(totalPages, getReportCardsPage(state.view) + 1));
   }
   renderReport(state.currentReport);
   renderReportTabState();
@@ -1540,7 +1566,7 @@ function handleReportCardPagerClick(event) {
 
 async function refreshFeedback(reportId) {
   if (!reportId) {
-    state.currentFeedback = { items: [], summary: {} };
+    state.currentFeedback = { items: [], summary: {}, signals: {} };
     return;
   }
   state.currentFeedback = await request(`/reports/${reportId}/feedback`);
@@ -1551,13 +1577,17 @@ async function handleFeedbackSubmit(event) {
   const form = event?.target?.closest?.('form');
   if (!form) return;
   if (!state.currentReportId) {
-    showToast('\u8bf7\u5148\u52a0\u8f7d\u4e00\u4efd\u62a5\u544a\u3002', true);
+    showToast(t('feedbackNeedReport'), true);
     return;
   }
   const formData = new FormData(form);
   const rawTarget = String(formData.get('target') || 'report::report');
   const [targetType, targetKey] = rawTarget.includes('::') ? rawTarget.split('::') : ['report', rawTarget];
   const rating = String(formData.get('rating') || 'useful');
+  const adopted = parseOptionalBoolean(String(formData.get('adopted') || ''));
+  const titleUsable = parseOptionalBoolean(String(formData.get('title_usable') || ''));
+  const selectedNoteCardKey = String(formData.get('selected_note_card_key') || '').trim();
+  const needsRewrite = parseOptionalBoolean(String(formData.get('needs_rewrite') || ''));
   const comment = String(formData.get('comment') || '').trim();
   try {
     const response = await request(`/reports/${state.currentReportId}/feedback`, {
@@ -1566,6 +1596,10 @@ async function handleFeedbackSubmit(event) {
         target_type: targetType || 'report',
         target_key: targetKey || 'report',
         rating,
+        adopted,
+        title_usable: titleUsable,
+        selected_note_card_key: selectedNoteCardKey || null,
+        needs_rewrite: needsRewrite,
         comment: comment || null,
         version_id: null,
       },
@@ -1575,623 +1609,19 @@ async function handleFeedbackSubmit(event) {
     if (state.currentReport) {
       renderReport(state.currentReport);
     }
-    showToast('\u53cd\u9988\u5df2\u63d0\u4ea4\u3002');
+    showToast(t('feedbackSubmitted'));
+
     form.reset();
   } catch (error) {
-    showToast(error?.message || '\u63d0\u4ea4\u53cd\u9988\u5931\u8d25', true);
+    showToast(error?.message || t('feedbackSubmitFailed'), true);
   }
 }
 
 window.__demoHandleFeedbackSubmit = handleFeedbackSubmit;
 
-function renderListSection(title, items) {
-  return `
-    <article class="section-block">
-      <h3>${escapeHtml(title)}</h3>
-      ${items.length ? `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : '<div class="empty-state">暂无内容。</div>'}
-    </article>
-  `;
-}
-
-function renderScheduleSection(items) {
-  return `
-    <article class="section-block">
-      <h3>发布时间建议</h3>
-      ${items.length ? items.map((item) => `
-        <div class="key-line">
-          <div class="key-line-title">${escapeHtml(item.phase || '--')}</div>
-          <div>${escapeHtml(item.timing || '--')} · ${escapeHtml(item.focus || '--')}</div>
-        </div>
-      `).join('') : '<div class="empty-state">暂无发布时间建议。</div>'}
-    </article>
-  `;
-}
-
-function renderCitationList(items, title = '引用证据') {
-  if (!items.length) return '';
-  return `
-    <details class="citation-group">
-      <summary class="citation-summary">${escapeHtml(title)}（${items.length}）</summary>
-      <div class="citation-list">
-        ${items.map((item) => `
-          <div class="citation-item">
-            <strong>${escapeHtml(item.source_label || item.source_type || '资料片段')}</strong>
-            <p>${escapeHtml(item.snippet || '')}</p>
-          </div>
-        `).join('')}
-      </div>
-    </details>
-  `;
-}
-
-function formatScoreBreakdownLabel(key) {
-  const map = {
-    model_score: '模型基础分',
-    relevance: '相关性',
-    grounding: '证据落地度',
-    execution: '执行性',
-    title_hook: '标题与钩子',
-    conversion: '转化性',
-    compliance: '合规性',
-    penalties: '扣分项',
-    final_score: '最终分',
-    reasons: '评分说明',
-    brand_name: '品牌名',
-    product_name: '产品名',
-    core_selling_points: '核心卖点',
-    target_audience: '目标人群',
-    price_band: '价格带',
-    competitors: '竞品信息',
-    marketing_goal: '营销目标',
-    notes: '补充说明',
-  };
-  return map[key] || key;
-}
-
-function formatScoreValue(value) {
-  const num = Number(value || 0);
-  if (!Number.isFinite(num)) return '0';
-  return Number.isInteger(num) ? String(num) : num.toFixed(1).replace(/\.0$/, '');
-}
-
-function getScoreDimensionBlueprints() {
-  return [
-    { key: 'relevance', label: '\u76f8\u5173\u6027', description: '\u662f\u5426\u7d27\u6263\u76ee\u6807\u4eba\u7fa4\u3001\u5356\u70b9\u548c\u573a\u666f\uff0c\u50cf\u5728\u89e3\u51b3\u771f\u5b9e\u95ee\u9898\u3002', max: 25 },
-    { key: 'grounding', label: '\u8bc1\u636e\u843d\u5730\u5ea6', description: '\u662f\u5426\u771f\u6b63\u7528\u5230\u4e86\u77e5\u8bc6\u5e93\u548c\u68c0\u7d22\u8bc1\u636e\uff0c\u800c\u4e0d\u662f\u51ed\u7a7a\u53d1\u6325\u3002', max: 20 },
-    { key: 'execution', label: '\u6267\u884c\u6027', description: '\u7ed3\u6784\u662f\u5426\u5b8c\u6574\uff0c\u80fd\u5426\u76f4\u63a5\u62c6\u6210\u7b14\u8bb0\u3001\u53e3\u64ad\u6216\u53d1\u5e03\u52a8\u4f5c\u3002', max: 20 },
-    { key: 'title_hook', label: '\u6807\u9898\u4e0e\u94a9\u5b50', description: '\u6807\u9898\u662f\u5426\u6709\u70b9\u51fb\u52a8\u673a\uff0c\u5f00\u5934\u662f\u5426\u80fd\u5feb\u901f\u6293\u4f4f\u7528\u6237\u3002', max: 15 },
-    { key: 'conversion', label: '\u8f6c\u5316\u6027', description: '\u662f\u5426\u6709\u6e05\u6670\u7684\u6536\u85cf\u3001\u8bc4\u8bba\u3001\u641c\u7d22\u6216\u79c1\u4fe1\u52a8\u4f5c\u5f15\u5bfc\u3002', max: 10 },
-    { key: 'compliance', label: '\u5408\u89c4\u6027', description: '\u8868\u8fbe\u662f\u5426\u514b\u5236\uff0c\u662f\u5426\u89c4\u907f\u7edd\u5bf9\u5316\u548c\u8fc7\u5ea6\u627f\u8bfa\u98ce\u9669\u3002', max: 10 },
-  ];
-}
-
-function renderBestNote(note) {
-  if (!note) {
-    return '<article class="primary-showcase primary-showcase--empty"><div class="section-tag">\u6700\u4f73\u5185\u5bb9</div><h3>\u6682\u65e0\u6700\u4f73\u7b14\u8bb0\u5361</h3><p>\u5f53\u524d\u62a5\u544a\u8fd8\u6ca1\u6709\u53ef\u5c55\u793a\u7684\u6700\u4f73\u5185\u5bb9\uff0c\u8bf7\u5148\u751f\u6210\u6216\u5207\u6362\u62a5\u544a\u3002</p></article>';
-  }
-  return `
-    <article class="primary-showcase primary-showcase--hero">
-      <div class="section-tag">\u6700\u4f73\u7b14\u8bb0\u5361</div>
-      <h3>${escapeHtml(note.title)}</h3>
-      <p>${escapeHtml(note.hook || '')}</p>
-      ${(note.outline || []).length ? `<ul>${note.outline.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : '<div class="empty-state">\u6682\u65e0\u7ed3\u6784\u5316\u63d0\u7eb2\u3002</div>'}
-      <div class="key-line-list">
-        <div class="key-line"><div class="key-line-title">\u884c\u52a8\u5f15\u5bfc</div><div>${escapeHtml(note.call_to_action || '--')}</div></div>
-      </div>
-      ${renderNoteScoreSection(note)}
-      ${renderCitationList(note.citations || [], '\u672c\u5361\u7247\u5f15\u7528\u8bc1\u636e')}
-    </article>
-  `;
-}
-
-function renderTitleCandidates(payload) {
-  const titles = (payload.title_candidates || []).slice(0, 6);
-  return `
-    <article class="section-block section-block--dense">
-      <h3>\u6807\u9898\u5019\u9009</h3>
-      ${titles.length ? `<ul>${titles.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : '<div class="empty-state">\u6682\u65e0\u6807\u9898\u5019\u9009\u3002</div>'}
-    </article>
-  `;
-}
-
-function renderAngleSection(payload) {
-  const items = payload.content_angles || [];
-  return `
-    <article class="section-block section-block--dense">
-      <h3>\u5207\u5165\u89d2\u5ea6</h3>
-      ${items.length ? items.map((item) => `
-        <div class="key-line">
-          <div class="key-line-title">${escapeHtml(item.angle || '--')}</div>
-          <div>${escapeHtml(item.rationale || '--')}</div>
-        </div>
-      `).join('') : '<div class="empty-state">\u6682\u65e0\u5207\u5165\u89d2\u5ea6\u3002</div>'}
-    </article>
-  `;
-}
-
-function renderOverviewSupport(payload) {
-  return [
-    renderListSection('\u4eba\u7fa4\u6d1e\u5bdf', payload.audience_insights || []),
-    renderScheduleSection(payload.schedule_suggestions || []),
-    renderListSection('\u98ce\u9669\u63d0\u793a', payload.risk_notes || []),
-  ].join('');
-}
-
-function getNoteScoreDimensions(note) {
-  const breakdown = note.score_breakdown || {};
-  return getScoreDimensionBlueprints().map((item) => ({
-    ...item,
-    score: Number(breakdown[item.key] || 0),
-  }));
-}
-
-function renderNoteScoreSection(note) {
-  const breakdown = note.score_breakdown || {};
-  const dimensions = getNoteScoreDimensions(note);
-  const reasons = Array.isArray(breakdown.reasons)
-    ? breakdown.reasons
-    : String(breakdown.reasons || '').trim()
-      ? [String(breakdown.reasons).trim()]
-      : [];
-  if (!dimensions.some((item) => item.score)) return '';
-  return `
-    <section class="note-score-card score-radar-card score-radar-card--compact">
-      <div class="score-radar-head">
-        <div>
-          <h4>\u7ef4\u5ea6\u8bc4\u5206</h4>
-          <p class="section-note">\u7528\u96f7\u8fbe\u56fe\u5448\u73b0\u5f53\u524d\u7b14\u8bb0\u5361\u5728\u76f8\u5173\u6027\u3001\u8bc1\u636e\u3001\u6267\u884c\u4e0e\u8f6c\u5316\u4e0a\u7684\u8868\u73b0\u3002</p>
-        </div>
-        <div class="score-radar-total score-radar-total--compact">
-          <span>\u6700\u7ec8\u5206</span>
-          <strong>${formatScoreValue(breakdown.final_score ?? note.score ?? 0)}</strong>
-          <small>\u6a21\u578b\u57fa\u7840\u5206 ${formatScoreValue(breakdown.model_score || note.score || 0)} \u00b7 \u6263\u5206\u9879 ${formatScoreValue(breakdown.penalties || 0)}</small>
-        </div>
-      </div>
-      <div class="score-radar-layout score-radar-layout--compact">
-        <div class="score-radar-figure">${buildRadarSvg(dimensions)}</div>
-        <div class="score-radar-explain score-radar-explain--compact">
-          ${dimensions.map((dimension) => `
-            <article class="score-dimension-card score-dimension-card--compact">
-              <div class="score-dimension-head">
-                <h4>${dimension.label}</h4>
-                <span>${formatScoreValue(dimension.score)} / ${dimension.max}</span>
-              </div>
-              <p>${dimension.description}</p>
-            </article>
-          `).join('')}
-        </div>
-      </div>
-      <div class="note-score-meta key-line-list note-score-meta-grid">
-        <div class="key-line"><div class="key-line-title">\u6a21\u578b\u57fa\u7840\u5206</div><div>${formatScoreValue(breakdown.model_score || note.score || 0)}</div></div>
-        <div class="key-line"><div class="key-line-title">\u6263\u5206\u9879</div><div>${formatScoreValue(breakdown.penalties || 0)}</div></div>
-      </div>
-      ${reasons.length ? `<div class="score-radar-reasons"><h4>\u8bc4\u5206\u8bf4\u660e</h4><ul>${reasons.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul></div>` : ''}
-    </section>
-  `;
-}
-
-function renderNoteCardMatrix(noteCards, startIndex = 0) {
-  if (!noteCards.length) {
-    return '<div class="empty-state">\u6682\u65e0\u7b14\u8bb0\u5361\u5185\u5bb9\u3002</div>';
-  }
-  return `<div class="note-card-grid note-card-grid--paged">${noteCards.map((note, index) => `
-      <article class="section-block">
-        <div class="section-tag">\u7b14\u8bb0\u5361 ${startIndex + index + 1}</div>
-        <h3>${escapeHtml(note.title || `\u7b14\u8bb0\u5361 ${startIndex + index + 1}`)}</h3>
-        <p>${escapeHtml(note.hook || '\u6682\u65e0\u5f00\u5934\u94a9\u5b50\u3002')}</p>
-        ${(note.outline || []).length ? `<ul>${note.outline.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : '<div class="empty-state">\u6682\u65e0\u7ed3\u6784\u5316\u63d0\u7eb2\u3002</div>'}
-        <div class="key-line-list">
-          <div class="key-line"><div class="key-line-title">\u884c\u52a8\u5f15\u5bfc</div><div>${escapeHtml(note.call_to_action || '--')}</div></div>
-        </div>
-        ${renderNoteScoreSection(note)}
-        ${renderCitationList(note.citations || [], '\u672c\u5361\u7247\u5f15\u7528\u8bc1\u636e')}
-      </article>
-    `).join('')}</div>`;
-}
-
-function renderAllNoteCards(payload) {
-  const noteCards = payload.note_cards || [];
-  const totalCards = noteCards.length;
-  const totalPages = Math.max(1, Math.ceil(totalCards / REPORT_CARDS_PER_PAGE));
-  const currentPage = Math.min(Math.max(state.reportCardsPage || 1, 1), totalPages);
-  state.reportCardsPage = currentPage;
-  const startIndex = (currentPage - 1) * REPORT_CARDS_PER_PAGE;
-  const pageCards = noteCards.slice(startIndex, startIndex + REPORT_CARDS_PER_PAGE);
-  const pageButtons = totalPages > 1
-    ? Array.from({ length: totalPages }, (_, index) => {
-        const page = index + 1;
-        return `<button class="note-card-page-btn ${page === currentPage ? 'is-active' : ''}" type="button" data-note-page="${page}">${page}</button>`;
-      }).join('')
-    : '';
-  return `
-    <article class="section-block section-block--full">
-      <div class="note-card-pager-head">
-        <div>
-          <h3>\u5168\u90e8\u7b14\u8bb0\u5361</h3>
-          <p class="section-note">\u5171 ${totalCards} \u5f20\u7b14\u8bb0\u5361\uff0c\u5f53\u524d\u7b2c ${currentPage} / ${totalPages} \u9875\uff0c\u6bcf\u9875\u663e\u793a 1 \u5f20\u3002</p>
-        </div>
-        ${totalPages > 1 ? `
-          <div class="note-card-pager-controls">
-            <button class="secondary-btn fit-btn" type="button" data-note-page-nav="prev" ${currentPage === 1 ? 'disabled' : ''}>\u4e0a\u4e00\u5f20</button>
-            <div class="note-card-page-list">${pageButtons}</div>
-            <button class="secondary-btn fit-btn" type="button" data-note-page-nav="next" ${currentPage === totalPages ? 'disabled' : ''}>\u4e0a\u4e00\u5f20</button>
-          </div>
-        ` : ''}
-      </div>
-      ${renderNoteCardMatrix(pageCards, startIndex)}
-    </article>
-  `;
-}
-
-function renderFeedbackHistorySection(report) {
-  const messages = (report.chat_messages || []).filter((item) => {
-    const content = String(item.content || '').trim();
-    return content && !/[?\uff1f]{3,}/.test(content);
-  });
-  return `
-    <article class="section-block">
-      <h3>\u8ffd\u95ee\u8bb0\u5f55</h3>
-      ${messages.length ? messages.slice(-6).reverse().map((item) => `
-        <div class="feedback-record">
-          <strong>${item.role === 'assistant' ? '\u7cfb\u7edf' : '\u7528\u6237'}</strong>
-          <p>${escapeHtml(item.content || '')}</p>
-        </div>
-      `).join('') : '<div class="empty-state">\u6682\u65e0\u8ffd\u95ee\u8bb0\u5f55\u3002</div>'}
-    </article>
-  `;
-}
-
-function getScoreDimensions(payload) {
-  const summary = payload.score_summary || {};
-  return getScoreDimensionBlueprints().map((item) => ({
-    ...item,
-    score: Number(item.key === 'grounding' ? (payload.grounding_score || summary.grounding_score || 0) : (summary[`${item.key}_score`] || 0)),
-  }));
-}
-
-function buildRadarSvg(dimensions) {
-  const size = 280;
-  const center = size / 2;
-  const radius = 92;
-  const levels = 4;
-  const points = dimensions.map((dimension, index) => {
-    const angle = (-Math.PI / 2) + (index * Math.PI * 2 / dimensions.length);
-    const ratio = Math.max(0, Math.min(1, dimension.max ? dimension.score / dimension.max : 0));
-    const x = center + Math.cos(angle) * radius * ratio;
-    const y = center + Math.sin(angle) * radius * ratio;
-    const labelX = center + Math.cos(angle) * (radius + 28);
-    const labelY = center + Math.sin(angle) * (radius + 28);
-    const outerX = center + Math.cos(angle) * radius;
-    const outerY = center + Math.sin(angle) * radius;
-    return { x, y, labelX, labelY, outerX, outerY, label: dimension.label };
-  });
-  const polygon = points.map((point) => `${point.x},${point.y}`).join(' ');
-  const grids = Array.from({ length: levels }, (_, idx) => {
-    const ratio = (idx + 1) / levels;
-    const coords = dimensions.map((_, pointIndex) => {
-      const angle = (-Math.PI / 2) + (pointIndex * Math.PI * 2 / dimensions.length);
-      const x = center + Math.cos(angle) * radius * ratio;
-      const y = center + Math.sin(angle) * radius * ratio;
-      return `${x},${y}`;
-    }).join(' ');
-    return `<polygon points="${coords}" class="radar-grid" />`;
-  }).join('');
-  const axes = points.map((point) => `<line x1="${center}" y1="${center}" x2="${point.outerX}" y2="${point.outerY}" class="radar-axis" />`).join('');
-  const labels = points.map((point) => `<text x="${point.labelX}" y="${point.labelY}" text-anchor="middle" dominant-baseline="middle" class="radar-label">${escapeHtml(point.label)}</text>`).join('');
-  const dots = points.map((point) => `<circle cx="${point.x}" cy="${point.y}" r="4" class="radar-dot" />`).join('');
-  return `
-    <svg class="score-radar-svg" viewBox="0 0 ${size} ${size}" aria-label="\u8bc4\u5206\u96f7\u8fbe\u56fe" role="img">
-      ${grids}
-      ${axes}
-      <polygon points="${polygon}" class="radar-fill" />
-      <polyline points="${polygon}" class="radar-stroke" />
-      ${dots}
-      ${labels}
-    </svg>
-  `;
-}
-
-function renderScoreReasonSection(payload) {
-  const summary = payload.score_summary || {};
-  const dimensions = getScoreDimensions(payload);
-  const reasons = Array.isArray(summary.reasoning) ? summary.reasoning : [];
-  const noteBreakdowns = (payload.note_cards || []).map((item) => item.score_breakdown || {});
-  const fallbackModelScore = noteBreakdowns.find((item) => Number.isFinite(Number(item.model_score)))?.model_score || 0;
-  const fallbackPenalties = noteBreakdowns.find((item) => Number.isFinite(Number(item.penalties)))?.penalties || 0;
-  const overallScore = Number(summary.overall_score || payload.grounding_score || 0);
-  return `
-    <article class="section-block score-radar-card">
-      <div class="score-radar-head">
-        <div>
-          <h3>\u7ef4\u5ea6\u8bc4\u5206</h3>
-          <p class="section-note">\u4ece\u76f8\u5173\u6027\u3001\u8bc1\u636e\u843d\u5730\u5ea6\u3001\u6267\u884c\u6027\u3001\u6807\u9898\u4e0e\u94a9\u5b50\u3001\u8f6c\u5316\u6027\u3001\u5408\u89c4\u6027\u516d\u4e2a\u7ef4\u5ea6\u770b\u8fd9\u4efd\u65b9\u6848\u3002</p>
-        </div>
-        <div class="score-radar-total">
-          <span>\u6700\u7ec8\u5206</span>
-          <strong>${Math.round(overallScore)}</strong>
-          <small>\u6a21\u578b\u57fa\u7840\u5206 ${Math.round(summary.model_score || fallbackModelScore || 0)} \u00b7 \u6263\u5206\u9879 ${Number(summary.penalties || fallbackPenalties || 0).toFixed(1)}</small>
-        </div>
-      </div>
-      <div class="score-radar-layout">
-        <div class="score-radar-figure">${buildRadarSvg(dimensions)}</div>
-        <div class="score-radar-explain">
-          ${dimensions.map((dimension) => `
-            <article class="score-dimension-card">
-              <div class="score-dimension-head">
-                <h4>${dimension.label}</h4>
-                <span>${formatScoreValue(dimension.score)} / ${dimension.max}</span>
-              </div>
-              <p>${dimension.description}</p>
-            </article>
-          `).join('')}
-        </div>
-      </div>
-      ${reasons.length ? `
-        <div class="score-radar-reasons">
-          <h4>\u8bc4\u5206\u8bf4\u660e</h4>
-          <ul>${reasons.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>
-        </div>
-      ` : ''}
-    </article>
-  `;
-}
-
-function renderLowScoreSection(payload) {
-  const reasons = payload.low_score_reasons || [];
-  if (!reasons.length) return '';
-  return renderListSection('\u9700\u8981\u7ee7\u7eed\u4f18\u5316\u7684\u5730\u65b9', reasons);
-}
-
-function renderRetrievalSection(payload) {
-  const summary = payload.retrieval_summary || {};
-  const assetHits = Array.isArray(summary.asset_hits) ? summary.asset_hits.join('\u3001') : '';
-  const caseHits = Array.isArray(summary.case_hits) ? summary.case_hits.join('\u3001') : '';
-  return `
-    <article class="section-block">
-      <h3>\u68c0\u7d22\u589e\u5f3a\u6458\u8981</h3>
-      <div class="key-line-list">
-        <div class="key-line"><div class="key-line-title">\u68c0\u7d22\u95ee\u9898</div><div>${escapeHtml(summary.query || '--')}</div></div>
-        <div class="key-line"><div class="key-line-title">\u7d20\u6750\u547d\u4e2d</div><div>${escapeHtml(assetHits || '\u6682\u65e0')}</div></div>
-        <div class="key-line"><div class="key-line-title">\u6848\u4f8b\u547d\u4e2d</div><div>${escapeHtml(caseHits || '\u6682\u65e0')}</div></div>
-      </div>
-      ${summary.context_digest?.length ? `<ul>${summary.context_digest.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>` : '<div class="empty-state">\u6682\u65e0\u68c0\u7d22\u6458\u8981\u3002</div>'}
-    </article>
-  `;
-}
-
-function buildEvidenceGroups(payload) {
-  const groups = [];
-  const evidenceBySection = payload.evidence_by_section || {};
-  Object.entries(evidenceBySection).forEach(([section, items]) => {
-    if (Array.isArray(items) && items.length) {
-      groups.push({ title: `${section}\u5f15\u7528\u8bc1\u636e`, items });
-    }
-  });
-  const citations = payload.citations || {};
-  const sectionLabels = {
-    sections: '\u6574\u4f53\u7b56\u7565\u8bc1\u636e',
-    summary: '\u6458\u8981\u8bc1\u636e',
-    titles: '\u6807\u9898\u8bc1\u636e',
-    risk_notes: '\u98ce\u9669\u63d0\u793a\u8bc1\u636e',
-  };
-  Object.entries(citations).forEach(([key, items]) => {
-    if (Array.isArray(items) && items.length) {
-      groups.push({ title: sectionLabels[key] || `${key}\u8bc1\u636e`, items });
-    }
-  });
-  const titleCitations = payload.title_citations || {};
-  Object.entries(titleCitations).slice(0, 3).forEach(([title, items]) => {
-    if (Array.isArray(items) && items.length) {
-      groups.push({ title: `\u6807\u9898\u300a${title}\u300b\u5f15\u7528\u8bc1\u636e`, items });
-    }
-  });
-  return groups;
-}
-
-function renderEvidenceSection(payload) {
-  const groups = buildEvidenceGroups(payload);
-  return `
-    <article class="section-block">
-      <h3>\u5f15\u7528\u8bc1\u636e</h3>
-      ${groups.length ? groups.map((group) => renderCitationList(group.items, group.title)).join('') : '<div class="empty-state">\u5f53\u524d\u62a5\u544a\u6682\u672a\u6574\u7406\u51fa\u53ef\u5c55\u793a\u7684\u5f15\u7528\u8bc1\u636e\u3002</div>'}
-    </article>
-  `;
-}
-
-function renderEvidenceCollection(report, payload) {
-  return [
-    renderScoreReasonSection(payload),
-    renderRetrievalSection(payload),
-    renderEvidenceSection(payload),
-    renderLowScoreSection(payload),
-  ].filter(Boolean).join('');
-}
-
-function renderFeedbackSummarySection() {
-  const items = state.currentFeedback.items || [];
-  const summary = state.currentFeedback.summary || {};
-  return `
-    <article class="section-block">
-      <h3>\u53cd\u9988\u6c47\u603b</h3>
-      <div class="filter-chip-row">
-        ${RATING_OPTIONS.map((option) => `<span class="feedback-chip ${option.value === 'useful' ? 'is-strong' : ''}">${option.label} ${summary[option.value] || 0}</span>`).join('')}
-      </div>
-      ${items.length ? items.slice(0, 4).map((item) => `<div class="feedback-record"><strong>${escapeHtml(item.target_key)}</strong><p>${escapeHtml(item.comment || '\u5df2\u63d0\u4ea4\u53cd\u9988\u3002')}</p></div>`).join('') : '<div class="empty-state">\u6682\u65e0\u53cd\u9988\u8bb0\u5f55\u3002</div>'}
-    </article>
-  `;
-}
-
-function renderVersionSection(report, payload) {
-  return `
-    <article class="section-block">
-      <h3>\u7248\u672c\u4fe1\u606f</h3>
-      <div class="key-line-list">
-        <div class="key-line"><div class="key-line-title">\u5f53\u524d\u7248\u672c</div><div>${payload.version || 1}</div></div>
-        <div class="key-line"><div class="key-line-title">\u7248\u672c\u6570\u91cf</div><div>${report.version_count || 1}</div></div>
-        <div class="key-line"><div class="key-line-title">\u751f\u6210\u65f6\u95f4</div><div>${formatDate(report.created_at)}</div></div>
-      </div>
-    </article>
-  `;
-}
-
-function renderFeedbackCollection(report, payload) {
-  return [
-    renderFeedbackSummarySection(),
-    renderVersionSection(report, payload),
-    renderFeedbackHistorySection(report),
-  ].join('');
-}
-
-function buildFeedbackTargetOptions(payload) {
-  const targets = [{ value: 'report::report', label: '\u6574\u4efd\u62a5\u544a' }];
-  (payload.title_candidates || []).slice(0, 6).forEach((_, index) => {
-    targets.push({ value: `title_candidate::title_candidates[${index}]`, label: `\u6807\u9898 ${index + 1}` });
-  });
-  (payload.note_cards || []).slice(0, 4).forEach((_, index) => {
-    targets.push({ value: `note_card::note_cards[${index}]`, label: `\u7b14\u8bb0\u5361 ${index + 1}` });
-  });
-  (payload.risk_notes || []).slice(0, 4).forEach((_, index) => {
-    targets.push({ value: `risk_note::risk_notes[${index}]`, label: `\u98ce\u9669\u63d0\u793a ${index + 1}` });
-  });
-  return targets;
-}
-
-function renderFeedbackPanel(report, payload) {
-  const targets = buildFeedbackTargetOptions(payload);
-  return `
-    <article class="feedback-card">
-      <div class="feedback-block-title">\u63d0\u4ea4\u53cd\u9988</div>
-      <p>\u5bf9\u6574\u4efd\u62a5\u544a\u3001\u6807\u9898\u3001\u7b14\u8bb0\u5361\u6216\u98ce\u9669\u63d0\u793a\u8fdb\u884c\u8bb0\u5f55\uff0c\u4fbf\u4e8e\u540e\u7eed\u7ee7\u7eed\u4f18\u5316\u3002</p>
-      <form class="feedback-form">
-        <label>
-          <span class="field-label">\u53cd\u9988\u5bf9\u8c61</span>
-          <select class="text-input text-select" name="target">
-            ${targets.map((item) => `<option value="${item.value}">${escapeHtml(item.label)}</option>`).join('')}
-          </select>
-        </label>
-        <label>
-          <span class="field-label">\u53cd\u9988\u7ed3\u679c</span>
-          <select class="text-input text-select" name="rating">
-            ${RATING_OPTIONS.map((item) => `<option value="${item.value}">${escapeHtml(item.label)}</option>`).join('')}
-          </select>
-        </label>
-        <label>
-          <span class="field-label">\u8865\u5145\u8bf4\u660e</span>
-          <textarea class="text-area compact-area" name="comment" placeholder="\u8bb0\u5f55\u4f60\u89c9\u5f97\u53ef\u7528\u3001\u592a\u6cdb\u3001\u592a\u786c\u5e7f\u6216\u8fd8\u9700\u8981\u7ee7\u7eed\u4f18\u5316\u7684\u5730\u65b9\u3002"></textarea>
-        </label>
-        <div class="action-row action-row--tight">
-          <button class="primary-btn fit-btn" type="submit">\u63d0\u4ea4\u53cd\u9988</button>
-        </div>
-      </form>
-    </article>
-  `;
-}
-
-function stripMarkdownToText(value) {
-  return String(value || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/[>*_~|-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function getReportHeroSummary(report, payload) {
-  const candidates = [
-    stripMarkdownToText(report?.summary_markdown || ''),
-    String(payload?.summary || '').trim(),
-    String(payload?.context_snapshot || '').trim(),
-  ].filter(Boolean);
-  const raw = (candidates[0] || '\u6682\u65e0\u62a5\u544a\u6458\u8981\u3002').replace(/\s+/g, ' ').trim();
-  if (!raw) return '\u6682\u65e0\u62a5\u544a\u6458\u8981\u3002';
-  const sentences = raw.split(/(?<=[\u3002\uff01\uff1f!?])/).map((item) => item.trim()).filter(Boolean);
-  let picked = '';
-  for (const sentence of sentences) {
-    if ((picked + sentence).length > 280 && picked) break;
-    picked += sentence;
-    if (picked.length >= 220 && /[\u3002\uff01\uff1f!?]$/.test(sentence)) break;
-  }
-  const summary = (picked || sentences.slice(0, 3).join('') || raw).trim() || '\u6682\u65e0\u62a5\u544a\u6458\u8981\u3002';
-  return raw.length > summary.length ? `${summary}\u2026` : summary;
-}
-
-function renderReport(report) {
-  const isEmpty = !report;
-  el.reportShell?.classList.toggle('is-empty', isEmpty);
-  renderReportTabState();
-
-  if (!report) {
-    el.reportHeroTitle.textContent = '\u6682\u65e0\u62a5\u544a';
-    el.reportHeroSummary.textContent = '\u751f\u6210\u4efb\u52a1\u5b8c\u6210\u540e\uff0c\u53ef\u4ee5\u5728\u8fd9\u91cc\u67e5\u770b\u65b9\u6848\u6982\u89c8\u3001\u8bc1\u636e\u4e0e\u53cd\u9988\u3002';
-    el.reportScore.textContent = '0';
-    el.reportVersion.textContent = '\u5c1a\u672a\u751f\u6210';
-    el.reportHotspots.innerHTML = '';
-    el.reportMetricAngles.textContent = '0';
-    el.reportMetricTitles.textContent = '0';
-    el.reportMetricNotes.textContent = '0';
-    el.reportFeedbackCount.textContent = '0';
-    el.reportPrimaryMain.innerHTML = '<article class="primary-showcase primary-showcase--empty"><div class="section-tag">\u6982\u89c8</div><h3>\u6682\u65e0\u53ef\u5c55\u793a\u5185\u5bb9</h3><p>\u8bf7\u5148\u751f\u6210\u4e00\u4efd\u65b9\u6848\uff0c\u7cfb\u7edf\u4f1a\u5728\u8fd9\u91cc\u5c55\u793a\u6700\u4f73\u7b14\u8bb0\u5361\u548c\u91cd\u70b9\u8f93\u51fa\u3002</p></article>';
-    el.reportOverviewSide.innerHTML = '<article class="section-block"><h3>\u6982\u89c8\u8bf4\u660e</h3><div class="empty-state">\u5f53\u524d\u6ca1\u6709\u62a5\u544a\u6570\u636e\u3002</div></article>';
-    el.reportCardsSections.innerHTML = '<article class="section-block"><h3>\u7b14\u8bb0\u5361</h3><div class="empty-state">\u6682\u65e0\u7b14\u8bb0\u5361\u5185\u5bb9\u3002</div></article>';
-    el.reportEvidenceSections.innerHTML = '<article class="section-block"><h3>\u8bc1\u636e\u4e0e\u4f9d\u636e</h3><div class="empty-state">\u6682\u65e0\u53ef\u5c55\u793a\u8bc1\u636e\u3002</div></article>';
-    el.reportFeedbackPanel.innerHTML = '<article class="feedback-card feedback-card--empty"><div class="feedback-block-title">\u53cd\u9988\u9762\u677f</div><p>\u8bf7\u5148\u52a0\u8f7d\u4e00\u4efd\u62a5\u544a\uff0c\u518d\u63d0\u4ea4\u53cd\u9988\u3002</p></article>';
-    el.reportFeedbackSections.innerHTML = '<article class="section-block"><h3>\u53cd\u9988\u4e0e\u7248\u672c</h3><div class="empty-state">\u6682\u65e0\u53cd\u9988\u6216\u8ffd\u95ee\u8bb0\u5f55\u3002</div></article>';
-    el.reportContextPanel.open = false;
-    el.reportContextPanel.innerHTML = '<summary>\u539f\u59cb\u4e0a\u4e0b\u6587\u4e0e\u8f93\u5165\u6539\u5199</summary><div class="muted-block">\u5f53\u524d\u6ca1\u6709\u53ef\u5c55\u793a\u5185\u5bb9\u3002</div>';
-    return;
-  }
-
-  const payload = report.payload || {};
-  const bestNote = payload.note_cards?.[0] || null;
-  const feedbackCount = sumFeedback(state.currentFeedback.summary);
-
-  el.reportHeroTitle.textContent = report.title;
-  el.reportHeroSummary.textContent = getReportHeroSummary(report, payload);
-  el.reportScore.textContent = String(Math.round(payload.score_summary?.overall_score || payload.grounding_score || 0));
-  el.reportVersion.textContent = `\u7248\u672c ${payload.version || 1} \u00b7 \u5171 ${report.version_count || 1} \u4e2a\u7248\u672c`;
-  el.reportHotspots.innerHTML = (payload.hotspots || []).map((item) => `<span class="tag">${escapeHtml(item)}</span>`).join('');
-  el.reportMetricAngles.textContent = String((payload.content_angles || []).length);
-  el.reportMetricTitles.textContent = String((payload.title_candidates || []).length);
-  el.reportMetricNotes.textContent = String((payload.note_cards || []).length);
-  el.reportFeedbackCount.textContent = String(feedbackCount);
-
-  el.reportPrimaryMain.innerHTML = renderBestNote(bestNote);
-  el.reportOverviewSide.innerHTML = [
-    renderTitleCandidates(payload),
-    renderAngleSection(payload),
-    renderOverviewSupport(payload),
-  ].join('');
-  el.reportCardsSections.innerHTML = renderAllNoteCards(payload);
-  el.reportEvidenceSections.innerHTML = renderEvidenceCollection(report, payload);
-  el.reportFeedbackPanel.innerHTML = renderFeedbackPanel(report, payload);
-  el.reportFeedbackSections.innerHTML = renderFeedbackCollection(report, payload);
-
-  const rewrites = Object.entries(payload.input_rewrites || {});
-  el.reportContextPanel.open = false;
-  el.reportContextPanel.innerHTML = `
-    <summary>\u539f\u59cb\u4e0a\u4e0b\u6587\u4e0e\u8f93\u5165\u6539\u5199</summary>
-    <div class="section-block">
-      <h3>\u4e0a\u4e0b\u6587\u5feb\u7167</h3>
-      <p>${escapeHtml(payload.context_snapshot || '\u6682\u65e0\u4e0a\u4e0b\u6587\u6458\u8981\u3002')}</p>
-    </div>
-    <div class="section-block">
-      <h3>\u8f93\u5165\u6539\u5199</h3>
-      ${rewrites.length ? rewrites.map(([key, item]) => `
-        <div class="key-line">
-          <div class="key-line-title">${escapeHtml(formatScoreBreakdownLabel(key))}</div>
-          <div>${escapeHtml(item.rewritten || item.original || '--')}</div>
-        </div>
-      `).join('') : '<div class="muted-block">\u5f53\u524d\u6ca1\u6709\u989d\u5916\u8f93\u5165\u6539\u5199\u3002</div>'}
-    </div>
-  `;
-}
-
 function renderFollowupSelect() {
   const currentId = state.currentReportId || state.historyItems[0]?.id || '';
-  el.followupReportSelect.innerHTML = ['<option value="">请选择报告</option>']
+  el.followupReportSelect.innerHTML = [`<option value="">${escapeHtml(t('followupSelectPlaceholder'))}</option>`]
     .concat(state.historyItems.map((item) => `<option value="${item.id}">${escapeHtml(item.title)}</option>`))
     .join('');
   el.followupReportSelect.value = currentId;
@@ -2212,19 +1642,19 @@ function setFollowupStatus(message = '', isError = false) {
 
 function markFollowupDebug(stage, detail = '', isError = false) {
   const suffix = detail ? `?${detail}` : '';
-  setFollowupStatus(`\u8c03\u8bd5 \u00b7 ${BUILD_VERSION} \u00b7 ${stage}${suffix}`, isError);
+  setFollowupStatus(format('followupDebugStatus', { version: BUILD_VERSION, stage, suffix }), isError);
 }
 
 function renderFollowupPending(prompt) {
   const safePrompt = escapeHtml(prompt || '');
   el.chatList.innerHTML = `
     <article class="chat-item chat-item--user">
-      <div class="chat-role">\u7528\u6237</div>
+      <div class="chat-role">${escapeHtml(getRoleLabel('user'))}</div>
       <div class="chat-content">${safePrompt}</div>
     </article>
     <article class="chat-item chat-item--assistant">
-      <div class="chat-role">\u7cfb\u7edf</div>
-      <div class="chat-content">\u6b63\u5728\u751f\u6210\u8ffd\u95ee\u7248\u672c\uff0c\u8bf7\u7a0d\u5019...</div>
+      <div class="chat-role">${escapeHtml(getRoleLabel('assistant'))}</div>
+      <div class="chat-content">${escapeHtml(t('followupSubmittingStatus'))}</div>
     </article>
   `;
 }
@@ -2233,19 +1663,19 @@ function renderFollowupSummary() {
   const messages = (state.currentReport?.chat_messages || []).filter((item) => !/[??]{3,}/.test(String(item.content || '')));
   if (!state.currentReport) {
     setFollowupStatus('');
-    el.chatList.innerHTML = '<div class="empty-state">\u8bf7\u5148\u9009\u62e9\u4e00\u4efd\u62a5\u544a\uff0c\u518d\u8f93\u5165\u8981\u7ee7\u7eed\u4f18\u5316\u7684\u65b9\u5411\u3002</div>';
+    el.chatList.innerHTML = `<div class="empty-state">${escapeHtml(t('followupSummaryEmpty'))}</div>`;
     return;
   }
   setFollowupStatus('');
   el.chatList.innerHTML = messages.length
     ? messages.map((item) => `
         <article class="chat-item chat-item--${item.role}">
-          <div class="chat-role">${item.role === 'assistant' ? '\u7cfb\u7edf' : '\u7528\u6237'}</div>
+          <div class="chat-role">${escapeHtml(getRoleLabel(item.role))}</div>
           <div class="chat-content">${escapeHtml(item.content)}</div>
           <div class="doc-card-footnote">${formatDate(item.created_at)}</div>
         </article>
       `).join('')
-    : '<div class="empty-state">\u5f53\u524d\u8fd8\u6ca1\u6709\u8ffd\u95ee\u8bb0\u5f55\u3002</div>';
+    : `<div class="empty-state">${escapeHtml(t('followupHistoryEmpty'))}</div>`;
 }
 
 async function handleFollowupSelectChange() {
@@ -2253,7 +1683,8 @@ async function handleFollowupSelectChange() {
   if (!reportId) {
     state.currentReportId = '';
     state.currentReport = null;
-    state.currentFeedback = { items: [], summary: {} };
+    state.currentFeedback = { items: [], summary: {}, signals: {} };
+    syncReportExportButtons();
     renderFollowupSummary();
     return;
   }
@@ -2265,7 +1696,8 @@ function handleOpenFollowupClick(event) {
   event?.preventDefault();
   event?.stopPropagation();
   const reportId = state.currentReportId || el.followupReportSelect?.value || state.historyItems[0]?.id || '';
-  markFollowupDebug('\u6253\u5f00\u8ffd\u95ee\u9875', reportId ? `reportId=${reportId}` : '\u672a\u53d6\u5230 reportId');
+  markFollowupDebug(t('followupDebugStageOpenPage'), reportId ? format('followupDebugDetailReportId', { reportId }) : t('followupDebugNoReportId'));
+
   navigate('followup', reportId ? { report: reportId } : {});
 }
 
@@ -2274,9 +1706,9 @@ function handleFollowupButtonClick(event) {
   event?.stopPropagation();
   const reportId = state.currentReportId || el.followupReportSelect?.value || '';
   const promptLength = el.followupInput?.value.trim().length || 0;
-  markFollowupDebug('\u51c6\u5907\u63d0\u4ea4', `reportId=${reportId || '-'}, \u8f93\u5165\u957f\u5ea6=${promptLength}`);
+  markFollowupDebug(t('followupDebugStagePrepareSubmit'), format('followupDebugDetailPromptLength', { reportId: reportId || '-', length: promptLength }));
   if (state.followupSubmitting) {
-    markFollowupDebug('\u63d0\u4ea4\u88ab\u62e6\u622a', '\u5f53\u524d\u6b63\u5728\u751f\u6210\u4e2d', true);
+    markFollowupDebug(t('followupDebugStageBlocked'), t('followupDebugBusy'), true);
     return;
   }
   void handleFollowupSubmit();
@@ -2286,44 +1718,35 @@ async function handleFollowupSubmit() {
   const prompt = el.followupInput.value.trim();
   const reportId = state.currentReportId || el.followupReportSelect.value;
   if (!reportId) {
-    showToast('请先选择一份报告。', true);
+    showToast(t('followupNeedReport'), true);
     return;
   }
   if (!prompt) {
-    showToast('请输入要继续优化的方向。', true);
+    showToast(t('followupNeedPrompt'), true);
     return;
   }
   try {
-    state.followupSubmitting = true;
-    el.followupBtn.disabled = true;
-    el.followupBtn.textContent = '正在生成追问版本...';
+    setFollowupSubmittingState(true);
     if (!state.currentReport || state.currentReportId !== reportId) {
       await loadReport(reportId, { navigateTo: false });
     }
-    const response = await request(`/reports/${reportId}/chat`, {
+    renderFollowupPending(prompt);
+    const task = normalizeTask(await request(`/reports/${reportId}/chat`, {
       method: 'POST',
       json: { prompt },
-    });
-    markFollowupDebug('\u63d0\u4ea4\u6210\u529f', `messages=${(response.messages || []).length}`);
-    if (state.currentReport) {
-      state.currentReport.chat_messages = response.messages || [];
-    }
-    renderFollowupSummary();
-    el.followupInput.value = '';
-    await loadReport(reportId, { navigateTo: false });
-    renderFollowupSummary();
-    await refreshHistory();
-    showToast('已生成新的追问版本。');
+    }));
+    setCurrentTask(task);
+    setFollowupStatus(buildTaskStageLine(task));
+    startTaskPolling(task.id);
+
   } catch (error) {
+    setFollowupSubmittingState(false);
     if (state.currentReport) {
-      el.chatList.innerHTML = `<div class="empty-state">\u8ffd\u95ee\u4f18\u5316\u5931\u8d25\uff1a${escapeHtml(error.message || '\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002')}</div>`;
+      renderFollowupError(error);
     }
     showToast(error.message, true);
-  } finally {
-    state.followupSubmitting = false;
-    el.followupBtn.disabled = false;
-    el.followupBtn.textContent = t('followupBtn');
   }
 }
+
 
 

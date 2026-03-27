@@ -14,7 +14,6 @@ from app.schemas.knowledge import (
     KnowledgeBaseCreateRequest,
     KnowledgeBaseDetailResponse,
     KnowledgeBaseListResponse,
-    KnowledgeBaseReindexResponse,
     KnowledgeBaseToggleRequest,
     KnowledgeBaseTreeResponse,
     KnowledgeDocumentSearchResponse,
@@ -29,11 +28,13 @@ from app.schemas.knowledge import (
     KnowledgeTagView,
     ProjectWorkspaceView,
 )
+from app.schemas.task import TaskEnqueueResponse
 from app.schemas.report import RetrievalPreviewHit, RetrievalPreviewResponse
 from app.services.asset_parser import AssetParser
 from app.services.knowledge import KnowledgeService
 from app.services.rag import KnowledgeIndexer, KnowledgeRetriever
 from app.services.storage import StorageService
+from app.services.tasks import BLOCKING_STATUSES, TASK_TYPE_REINDEX_KNOWLEDGE_BASE, enqueue_reindex_task, get_queue_position, get_retry_after_seconds
 
 
 router = APIRouter(prefix='/knowledge-bases', tags=['knowledge-bases'])
@@ -75,7 +76,7 @@ def _has_running_generation_task(db: DbSession, knowledge_base_id: str) -> bool:
         .join(KnowledgeDocument, KnowledgeDocument.id == CampaignKnowledgeSelection.knowledge_document_id)
         .where(
             KnowledgeDocument.knowledge_base_id == knowledge_base_id,
-            GenerationTask.status.in_(['queued', 'processing']),
+            GenerationTask.status.in_(BLOCKING_STATUSES),
         )
         .limit(1)
     ).scalar_one_or_none()
@@ -326,19 +327,28 @@ def toggle_knowledge_base(
     return _serialize_base_detail(db, knowledge_base)
 
 
-@router.post('/{knowledge_base_id}/reindex', response_model=KnowledgeBaseReindexResponse)
-def reindex_knowledge_base(knowledge_base_id: str, db: DbSession, user: User = Depends(get_current_user)) -> KnowledgeBaseReindexResponse:
+@router.post('/{knowledge_base_id}/reindex', response_model=TaskEnqueueResponse)
+def reindex_knowledge_base(knowledge_base_id: str, db: DbSession, user: User = Depends(get_current_user)) -> TaskEnqueueResponse:
     knowledge_base = _load_base(db, user, knowledge_base_id)
-    documents = db.execute(select(KnowledgeDocument).where(KnowledgeDocument.knowledge_base_id == knowledge_base.id)).scalars().all()
-    chunk_total = 0
-    for document in documents:
-        chunk_total += _reindex_document(db, knowledge_base, document)
-    knowledge_base.last_indexed_at = datetime.now(UTC)
-    db.commit()
-    return KnowledgeBaseReindexResponse(
-        knowledge_base_id=knowledge_base.id,
-        document_count=len(documents),
-        chunk_count=chunk_total,
+    existing_task = db.execute(
+        select(GenerationTask).where(
+            GenerationTask.task_type == TASK_TYPE_REINDEX_KNOWLEDGE_BASE,
+            GenerationTask.target_id == knowledge_base.id,
+            GenerationTask.status.in_(BLOCKING_STATUSES),
+        )
+    ).scalar_one_or_none()
+    if existing_task:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='A reindex task is already running')
+
+    task = enqueue_reindex_task(db, knowledge_base=knowledge_base, user_id=user.id)
+    return TaskEnqueueResponse(
+        task_id=task.id,
+        task_type=task.task_type,
+        status=task.status,
+        progress=task.progress,
+        current_stage=task.current_stage,
+        queue_position=get_queue_position(db, task),
+        retry_after_seconds=get_retry_after_seconds(task),
     )
 
 

@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>&#23567;&#32418;&#20070;&#26032;&#21697;&#31181;&#33609;&#31574;&#21010; Agent</title>
-  <link rel="stylesheet" href="/demo-assets/styles.css?v=20260322bd" />
-  <link rel="stylesheet" href="/demo-assets/layout-fixes.css?v=20260322bd" />
+  <link rel="stylesheet" href="/demo-assets/styles.css?v=20260324i" />
+  <link rel="stylesheet" href="/demo-assets/layout-fixes.css?v=20260324i" />
 </head>
 <body>
   <div class="page-shell">
@@ -99,6 +99,9 @@
                 <div class="stage-line" id="task-stage-line"></div>
                 <div class="progress-bar"><span id="task-progress-bar"></span></div>
                 <div class="muted-block" id="task-error-box"></div>
+                <div class="action-row action-row--tight">
+                  <button class="secondary-btn fit-btn" id="task-retry-btn" type="button" data-text="taskRetryBtn" hidden></button>
+                </div>
               </section>
 
               <section class="panel-card compact-card overview-status-card">
@@ -209,7 +212,7 @@
 
             <div class="modal-toolbar">
               <div class="search-row modal-search-row">
-                <input id="campaign-doc-search" class="text-input" type="text" />
+                <input id="campaign-doc-search" class="text-input" type="text" data-placeholder="campaignDocSearchPlaceholder" />
                 <button class="secondary-btn fit-btn" id="campaign-doc-search-btn" type="button" data-text="campaignSearchBtn"></button>
               </div>
               <div class="modal-filter-grid">
@@ -279,7 +282,7 @@
             <div class="knowledge-list-toolbar">
               <label class="toolbar-search-field">
                 <span class="field-label" data-text="knowledgeListSearchLabel"></span>
-                <input id="knowledge-list-search" class="text-input" type="text" />
+                <input id="knowledge-list-search" class="text-input" type="text" data-placeholder="knowledgeListSearchPlaceholder" />
               </label>
               <label>
                 <span class="field-label" data-text="knowledgeStatusLabel"></span>
@@ -292,7 +295,7 @@
               <label>
                 <span class="field-label" data-text="knowledgeTagLabel"></span>
                 <select id="knowledge-list-tag" class="text-input text-select">
-                  <option value="">全部标签</option>
+                  <option value="" data-text="knowledgeAllTagsOption"></option>
                 </select>
               </label>
             </div>
@@ -323,15 +326,15 @@
 
             <div class="knowledge-detail-toolbar">
               <label class="toolbar-search-field">
-                <span class="field-label">搜索文件</span>
-                <input id="knowledge-doc-search" class="text-input" type="text" />
+                <span class="field-label" data-text="knowledgeDocSearchLabel"></span>
+                <input id="knowledge-doc-search" class="text-input" type="text" data-placeholder="knowledgeDocSearchPlaceholder" />
               </label>
               <label>
-                <span class="field-label">文件夹</span>
+                <span class="field-label" data-text="knowledgeDetailFolderLabel"></span>
                 <select id="knowledge-detail-folder-filter" class="text-input text-select"></select>
               </label>
               <label>
-                <span class="field-label">标签</span>
+                <span class="field-label" data-text="knowledgeDetailTagLabel"></span>
                 <select id="knowledge-detail-tag-filter" class="text-input text-select"></select>
               </label>
             </div>
@@ -357,7 +360,7 @@
                     <p data-text="knowledgeFolderSub"></p>
                   </div>
                   <form id="knowledge-folder-form" class="inline-form inline-form--stack">
-                    <input class="text-input" name="name" />
+                    <input class="text-input" name="name" data-placeholder="knowledgeFolderNamePlaceholder" />
                     <select id="knowledge-folder-parent" class="text-input text-select" name="parent_id"></select>
                     <button class="secondary-btn fit-btn" type="submit" data-text="knowledgeFolderCreateBtn"></button>
                   </form>
@@ -370,7 +373,7 @@
                     <p data-text="knowledgeTagSub"></p>
                   </div>
                   <form id="knowledge-tag-form" class="inline-form inline-form--stack">
-                    <input class="text-input" name="name" />
+                    <input class="text-input" name="name" data-placeholder="knowledgeTagNamePlaceholder" />
                     <button class="secondary-btn fit-btn" type="submit" data-text="knowledgeTagCreateBtn"></button>
                   </form>
                   <div id="knowledge-tag-list" class="filter-chip-row"></div>
@@ -382,7 +385,7 @@
                     <p data-text="knowledgePreviewSub"></p>
                   </div>
                   <div class="search-row">
-                    <input id="knowledge-preview-query" class="text-input" type="text" />
+                    <input id="knowledge-preview-query" class="text-input" type="text" data-placeholder="knowledgePreviewPlaceholder" />
                     <button class="secondary-btn fit-btn" id="knowledge-preview-btn" type="button" data-text="knowledgePreviewBtn"></button>
                   </div>
                   <div id="knowledge-preview-results" class="preview-result-list"></div>
@@ -421,6 +424,9 @@
             </div>
             <div class="action-row action-row--tight">
               <button class="text-btn" id="reload-report-btn" type="button" data-text="reloadReportBtn"></button>
+              <button class="text-btn" id="report-export-md-btn" type="button" data-text="reportExportMarkdownBtn"></button>
+              <button class="text-btn" id="report-export-pdf-btn" type="button" data-text="reportExportPdfBtn"></button>
+              <button class="text-btn" id="report-export-brief-btn" type="button" data-text="reportExportBriefBtn"></button>
               <button class="secondary-btn" id="open-followup-btn" type="button" data-text="openFollowupBtn" onclick="window.__demoHandleOpenFollowup && window.__demoHandleOpenFollowup(event)"></button>
             </div>
           </div>
@@ -460,10 +466,10 @@
           </section>
 
           <section class="report-tabbar" id="report-tabbar">
-            <button class="report-tab-btn is-active" type="button" data-report-tab="overview" data-text="reportTabOverview">概览</button>
-            <button class="report-tab-btn" type="button" data-report-tab="cards" data-text="reportTabCards">笔记卡</button>
-            <button class="report-tab-btn" type="button" data-report-tab="evidence" data-text="reportTabEvidence">证据</button>
-            <button class="report-tab-btn" type="button" data-report-tab="feedback" data-text="reportTabFeedback">反馈</button>
+            <button class="report-tab-btn is-active" type="button" data-report-tab="overview" data-text="reportTabOverview"></button>
+            <button class="report-tab-btn" type="button" data-report-tab="cards" data-text="reportTabCards"></button>
+            <button class="report-tab-btn" type="button" data-report-tab="evidence" data-text="reportTabEvidence"></button>
+            <button class="report-tab-btn" type="button" data-report-tab="feedback" data-text="reportTabFeedback"></button>
           </section>
 
           <section id="report-tab-overview" class="report-tab-panel" data-report-tab-panel="overview">
@@ -522,7 +528,7 @@
             </div>
             <div class="chat-list" id="chat-list"></div>
             <form id="followup-form" class="followup-form">
-              <textarea id="followup-input" class="text-area chat-input"></textarea>
+              <textarea id="followup-input" class="text-area chat-input" data-placeholder="followupInputPlaceholder"></textarea>
               <div id="followup-status" class="followup-status" hidden></div>
               <div class="action-row action-row--tight">
                 <button class="primary-btn" id="followup-btn" type="button" data-text="followupBtn" onpointerdown="return window.__followupPointerSubmit ? window.__followupPointerSubmit(event) : false;" onpointerup="window.__followupDirectProbe && window.__followupDirectProbe('pointerup')" onclick="return window.__followupDirectSubmit ? window.__followupDirectSubmit(event) : false;"></button>
@@ -542,12 +548,12 @@
           <h2 data-text="knowledgeCreatePanelTitle"></h2>
           <p class="panel-sub panel-sub--modal" data-text="knowledgeCreatePanelSub"></p>
         </div>
-        <button class="modal-icon-close" id="knowledge-create-close" type="button" aria-label="&#x5173;&#x95ed;">&times;</button>
+        <button class="modal-icon-close" id="knowledge-create-close" type="button" data-aria-label="modalClose" aria-label="">&times;</button>
       </div>
       <form id="knowledge-base-form" class="stack-form knowledge-create-modal-form">
         <label>
           <span class="field-label" data-text="knowledgeBaseName"></span>
-          <input class="text-input" id="knowledge-base-name-input" name="name" required />
+          <input class="text-input" id="knowledge-base-name-input" name="name" required data-placeholder="knowledgeBaseNamePlaceholder" />
         </label>
         <div class="modal-foot modal-foot--compact">
           <button class="secondary-btn" id="knowledge-create-cancel" type="button" data-text="modalCancel"></button>
@@ -558,8 +564,6 @@
   </div>
 
   <div class="toast" id="toast"></div>
-  <script type="module" src="/demo-assets/app.js?v=20260322bd"></script>
+  <script type="module" src="/demo-assets/app.js?v=20260324i"></script>
 </body>
 </html>
-
-

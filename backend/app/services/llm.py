@@ -687,24 +687,42 @@ class PlannerLLMService:
 
     def _revise_fallback(self, payload: ReportPayload, prompt: str) -> ReportPayload:
         prompt_text = normalize_text(prompt)
-        scenes = split_phrases(prompt_text)
-        scene_hint = scenes[0] if scenes else prompt_text
-        summary = safe_truncate(f'{payload.summary} \u672c\u8f6e\u8ffd\u95ee\u91cd\u70b9\u8865\u5f3a\uff1a{prompt_text}', 140)
+        focus_terms = self._extract_followup_focus_terms(prompt_text)
+        focus_label = '、'.join(focus_terms[:2])
+        summary = normalize_text(payload.summary)
+        summary_updates: list[str] = []
+        if focus_label:
+            summary_updates.append(f'已把方案收紧到 {focus_label} 相关场景')
+        if '标题' in prompt_text:
+            summary_updates.append('同步补强标题表达')
+        if any(marker in prompt_text for marker in ('重写', '改写', '精简', '压缩', '更像分享', '更口语')):
+            summary_updates.append('并压缩重复表述')
+        if summary_updates:
+            summary = safe_truncate(f"{summary.rstrip('。！？!?')}。{'，'.join(summary_updates)}。", 140)
 
         updated_titles: list[str] = []
         for title in payload.title_candidates[:5]:
             clean_title = normalize_text(title)
-            if scene_hint and scene_hint not in clean_title:
-                clean_title = f'{scene_hint}\uff5c{clean_title}'
+            if focus_label and focus_label not in clean_title and len(clean_title) < 34:
+                clean_title = f'{focus_label}\uff5c{clean_title}'
             updated_titles.append(clean_title)
 
         updated_cards = []
         for card in payload.note_cards:
-            outline = dedupe_list([f'\u4f18\u5148\u8865\u5145\u4e0e\u201c{prompt_text}\u201d\u76f4\u63a5\u76f8\u5173\u7684\u4f7f\u7528\u573a\u666f\u548c\u5224\u65ad\u70b9\u3002', *card.outline])[:5]
-            hook = normalize_text(f'{card.hook} \u540c\u65f6\u8865\u8db3\uff1a{prompt_text}')
+            outline = dedupe_list(card.outline)
+            if focus_label:
+                outline = dedupe_list([f'开篇先把 {focus_label} 相关的真实场景和判断点说清楚。', *outline])[:5]
+            hook = normalize_text(card.hook)
+            if focus_label and focus_label not in hook:
+                hook = normalize_text(f'{hook} 先把 {focus_label} 的核心顾虑说具体。')
             updated_cards.append(card.model_copy(update={'hook': hook, 'outline': outline}))
 
-        review_notes = dedupe_list([*payload.review_notes, f'\u5df2\u6839\u636e\u8ffd\u95ee\u8865\u5f3a\uff1a{prompt_text}'])[:6]
+        review_notes = list(payload.review_notes)
+        if focus_label:
+            review_notes.append(f'已把人群和场景收紧到 {focus_label} 相关表达。')
+        if '标题' in prompt_text:
+            review_notes.append('已同步补强标题表达，减少泛泛描述。')
+        review_notes = dedupe_list(review_notes)[:6]
         return payload.model_copy(
             update={
                 'summary': summary,
@@ -713,6 +731,51 @@ class PlannerLLMService:
                 'review_notes': review_notes,
             }
         )
+
+    @staticmethod
+    def _extract_followup_focus_terms(prompt_text: str) -> list[str]:
+        lowered = prompt_text.lower()
+        known_tokens = (
+            '通勤',
+            '换季',
+            '夜间',
+            '白天',
+            '妆前',
+            '急救',
+            '油皮',
+            '油敏肌',
+            '敏感肌',
+            '干皮',
+            '混油',
+            '学生党',
+            '宝妈',
+            '职场',
+            '办公室',
+            'oily skin',
+            'commute',
+            'seasonal',
+            'night',
+            'office',
+        )
+        terms: list[str] = []
+        for token in known_tokens:
+            token_lower = token.lower()
+            if token in prompt_text or token_lower in lowered:
+                normalized = normalize_text(token)
+                if normalized and normalized not in terms:
+                    terms.append(normalized)
+        if terms:
+            return terms[:3]
+
+        for match in re.finditer(r'([\u4e00-\u9fffA-Za-z0-9]{2,8})场景', prompt_text):
+            candidate = normalize_text(match.group(1))
+            if not candidate:
+                continue
+            if any(marker in candidate for marker in ('标题', '输出', '修改', '给我', '补一下', '带货视频', '视频')):
+                continue
+            if candidate not in terms:
+                terms.append(candidate)
+        return terms[:3]
 
     def _refine_fallback(self, payload: ReportPayload, prompt: str) -> str:
         top_card = payload.note_cards[0] if payload.note_cards else None

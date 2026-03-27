@@ -124,6 +124,7 @@ class ReportDetailResponse(BaseModel):
     chat_messages: list[ChatMessageView]
     latest_version_id: str | None = None
     version_count: int = 0
+    runtime_metrics: 'ReportRuntimeMetrics' = Field(default_factory=lambda: ReportRuntimeMetrics())
 
 
 class ReportHistoryItem(BaseModel):
@@ -168,6 +169,10 @@ class ReportFeedbackRequest(BaseModel):
     target_type: str = 'report'
     target_key: str = 'report'
     rating: str = 'useful'
+    adopted: bool | None = None
+    title_usable: bool | None = None
+    selected_note_card_key: str | None = None
+    needs_rewrite: bool | None = None
     comment: str | None = None
     version_id: str | None = None
 
@@ -181,13 +186,35 @@ class ReportFeedbackItem(BaseModel):
     target_type: str
     target_key: str
     rating: str
+    adopted: bool | None
+    title_usable: bool | None
+    selected_note_card_key: str | None
+    needs_rewrite: bool | None
     comment: str | None
     created_at: datetime
+
+
+class ReportFeedbackSignalSummary(BaseModel):
+    adopted: dict[str, int] = Field(default_factory=dict)
+    title_usable: dict[str, int] = Field(default_factory=dict)
+    selected_note_cards: dict[str, int] = Field(default_factory=dict)
+    needs_rewrite: dict[str, int] = Field(default_factory=dict)
+
+
+class ReportRuntimeMetrics(BaseModel):
+    retrieval_ms: int | None = None
+    generation_ms: int | None = None
+    review_ms: int | None = None
+    followup_ms: int | None = None
+    total_generation_ms: int | None = None
+    queue_ms: int | None = None
+    cost_status: str = 'pending'
 
 
 class ReportFeedbackSummaryResponse(BaseModel):
     items: list[ReportFeedbackItem]
     summary: dict[str, int] = Field(default_factory=dict)
+    signals: ReportFeedbackSignalSummary = Field(default_factory=ReportFeedbackSignalSummary)
 
 
 class RetrievalPreviewHit(BaseModel):

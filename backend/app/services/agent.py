@@ -9,6 +9,7 @@ from app.schemas.report import EvidenceSnippet, InputRewriteItem, NoteCard, Note
 from app.services.hotspots import HotspotService
 from app.services.llm import PlannerLLMService
 from app.services.rag import ContextComposer, KnowledgeRetriever, RetrievedChunk
+from app.services.report_sanitizer import sanitize_report_payload
 from app.services.text_utils import collect_keywords, contains_cjk, dedupe_list, normalize_text, overlap_count, safe_truncate
 
 ProgressCallback = Callable[[int, str], None]
@@ -312,50 +313,7 @@ class LaunchPlanningAgent:
         return length_score + keyword_hits * 2.6 + hotspot_hits * 1.6 + scenario_bonus + specificity_bonus
 
     def _sanitize_report(self, report: ReportPayload, campaign: dict[str, str], hotspots: Sequence[str]) -> ReportPayload:
-        summary = normalize_text(report.summary)
-        if not summary:
-            summary = f"{campaign.get('product_name', '这款产品')} 更适合从具体痛点和真实场景切入，再逐步展开成可执行的小红书种草方案。"
-
-        content_angles = self._dedupe_angles(report.content_angles)
-        note_cards = [self._repair_note_card(card, campaign, hotspots, index) for index, card in enumerate(report.note_cards)]
-        risk_notes = dedupe_list(report.risk_notes)
-        if not risk_notes:
-            risk_notes = [
-                '避免绝对化功效表述和医疗化暗示。',
-                '优先使用真实场景和肤感证据，而不是泛泛口号。',
-            ]
-        else:
-            for extra in [
-                '避免绝对化功效表述和医疗化暗示。',
-                '内容表达持续对准目标人群和营销目标，不要写成泛人群广告。',
-            ]:
-                if extra not in risk_notes:
-                    risk_notes.append(extra)
-
-        title_candidates = self._dedupe_titles(report.title_candidates or [card.title for card in note_cards])
-        hotspots_clean = dedupe_list(list(report.hotspots) or list(hotspots))
-        audience_insights = dedupe_list(report.audience_insights)[:5]
-        context_snapshot = normalize_text(report.context_snapshot)
-        if not context_snapshot:
-            context_snapshot = (
-                f"品牌：{campaign.get('brand_name', '-')}。产品：{campaign.get('product_name', '-')}。"
-                f"人群：{campaign.get('target_audience', '-')}。目标：{campaign.get('marketing_goal', '-')}。"
-            )
-
-        context_snapshot = safe_truncate(context_snapshot, 220)
-
-        return report.model_copy(
-            update={
-                'summary': summary,
-                'audience_insights': audience_insights,
-                'content_angles': content_angles[:4],
-                'title_candidates': title_candidates[:8],
-                'note_cards': note_cards[:4],
-                'risk_notes': risk_notes[:5],
-                'hotspots': hotspots_clean[:6],
-                'context_snapshot': context_snapshot,
-            }
-        )
+        return sanitize_report_payload(report, campaign, hotspots)
 
     def _repair_note_card(self, card: NoteCard, campaign: dict[str, str], hotspots: Sequence[str], index: int) -> NoteCard:
         title = self._strengthen_title(card.title, campaign, index)

@@ -2,13 +2,14 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select
 
 from app.api.deps import DbSession, get_current_user
-from app.db.models import Asset, Campaign, CampaignKnowledgeSelection, GenerationTask, KnowledgeBase, ProjectWorkspace, BrandProfile, User
-from app.schemas.campaign import AssetResponse, CampaignCreate, CampaignResponse, GenerateTaskResponse
+from app.db.models import Asset, BrandProfile, Campaign, CampaignKnowledgeSelection, GenerationTask, ProjectWorkspace, User
+from app.schemas.campaign import AssetResponse, CampaignCreate, CampaignResponse
+from app.schemas.task import TaskEnqueueResponse
 from app.services.asset_parser import AssetParser
 from app.services.knowledge import KnowledgeService
 from app.services.rag import KnowledgeIndexer
 from app.services.storage import StorageService
-from app.services.tasks import enqueue_generation_task
+from app.services.tasks import BLOCKING_STATUSES, TASK_TYPE_GENERATE_REPORT, enqueue_generation_task, get_queue_position, get_retry_after_seconds
 
 
 router = APIRouter(prefix='/campaigns', tags=['campaigns'])
@@ -16,6 +17,7 @@ storage_service = StorageService()
 asset_parser = AssetParser()
 knowledge_indexer = KnowledgeIndexer()
 knowledge_service = KnowledgeService()
+
 
 
 def _load_user_campaign(db: DbSession, user: User, campaign_id: str) -> Campaign:
@@ -165,28 +167,30 @@ async def upload_assets(
     return assets
 
 
-@router.post('/{campaign_id}/generate', response_model=GenerateTaskResponse)
+@router.post('/{campaign_id}/generate', response_model=TaskEnqueueResponse)
 def generate_campaign_report(
     campaign_id: str,
     db: DbSession,
     user: User = Depends(get_current_user),
-) -> GenerateTaskResponse:
+) -> TaskEnqueueResponse:
     campaign = _load_user_campaign(db, user, campaign_id)
     existing_processing_task = db.execute(
         select(GenerationTask).where(
-            GenerationTask.campaign_id == campaign_id,
-            GenerationTask.status.in_(['queued', 'processing']),
+            GenerationTask.task_type == TASK_TYPE_GENERATE_REPORT,
+            GenerationTask.target_id == campaign_id,
+            GenerationTask.status.in_(BLOCKING_STATUSES),
         )
     ).scalar_one_or_none()
     if existing_processing_task:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='A generation task is already running')
 
-    task = GenerationTask(campaign_id=campaign.id, user_id=user.id, status='queued', current_stage='queued')
-    enqueue_generation_task(db, task)
-    db.refresh(task)
-    return GenerateTaskResponse(
+    task = enqueue_generation_task(db, campaign=campaign, user_id=user.id)
+    return TaskEnqueueResponse(
         task_id=task.id,
+        task_type=task.task_type,
         status=task.status,
         progress=task.progress,
         current_stage=task.current_stage,
+        queue_position=get_queue_position(db, task),
+        retry_after_seconds=get_retry_after_seconds(task),
     )

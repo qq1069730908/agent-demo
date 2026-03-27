@@ -2,12 +2,16 @@ import sqlite3
 import shutil
 from pathlib import Path
 
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, inspect, text
 
-from app.core.database import Base, sync_sqlite_schema
+from app.core.database import init_db
+from app.core.migrations import upgrade_database
 
 
-def test_sync_sqlite_schema_adds_missing_columns():
+MIGRATION_HEAD = '20260323_0003'
+
+
+def test_bootstrap_migration_reconciles_legacy_sqlite_schema():
     workspace = Path('backend/tests/.tmp-migration')
     if workspace.exists():
         shutil.rmtree(workspace)
@@ -39,9 +43,33 @@ def test_sync_sqlite_schema_adds_missing_columns():
     connection.commit()
     connection.close()
 
-    engine = create_engine(f"sqlite:///{db_path.as_posix()}", future=True)
-    Base.metadata.create_all(bind=engine)
-    sync_sqlite_schema(engine, Base.metadata)
+    upgrade_database(f"sqlite:///{db_path.as_posix()}")
 
-    columns = {item['name'] for item in inspect(engine).get_columns('knowledge_documents')}
-    assert 'folder_id' in columns
+    engine = create_engine(f"sqlite:///{db_path.as_posix()}", future=True)
+    try:
+        inspector = inspect(engine)
+        columns = {item['name'] for item in inspector.get_columns('knowledge_documents')}
+        assert 'folder_id' in columns
+
+        task_columns = {item['name'] for item in inspector.get_columns('generation_tasks')}
+        assert {'task_type', 'target_type', 'target_id', 'payload', 'result_payload', 'attempt_count', 'max_attempts', 'timeout_seconds', 'available_at', 'heartbeat_at', 'lease_expires_at'} <= task_columns
+
+        feedback_columns = {item['name'] for item in inspector.get_columns('report_feedback')}
+        assert {'adopted', 'title_usable', 'selected_note_card_key', 'needs_rewrite'} <= feedback_columns
+        assert 'alembic_version' in inspector.get_table_names()
+
+        with engine.connect() as conn:
+            version = conn.execute(text('SELECT version_num FROM alembic_version')).scalar_one()
+        assert version == MIGRATION_HEAD
+    finally:
+        engine.dispose()
+
+
+def test_init_db_creates_alembic_version_table():
+    init_db()
+    engine = create_engine('sqlite:///backend/test.db', future=True)
+    try:
+        inspector = inspect(engine)
+        assert 'alembic_version' in inspector.get_table_names()
+    finally:
+        engine.dispose()

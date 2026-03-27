@@ -9,6 +9,7 @@ __pycache__/
 backend/dev.db
 backend/test.db
 backend/.venv/
+backend/.alembic-autogen.db
 backend/storage/
 backend/test-storage/
 backend/test-case-library/
@@ -19,6 +20,7 @@ backend/rag-index/
 backend/app/web/snapshots/
 backend/local-runs/
 backend/local-runs-smoke/
+backend/tests/.smoke-runtime/
 backend/tests/.tmp-*/
 frontend/node_modules/
 frontend/dist/

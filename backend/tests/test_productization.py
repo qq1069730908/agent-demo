@@ -1,9 +1,11 @@
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.core.database import SessionLocal
-from app.db.models import GenerationTask
+from app.db.models import GenerationTask, Report
+from app.schemas.report import ReportPayload
 from app.services.evaluation import EvaluationService
 
 
@@ -17,7 +19,7 @@ def auth_headers(client):
     return {'Authorization': f'Bearer {token}'}
 
 
-def wait_for_task_completion(client, task_id, headers, timeout_seconds=5):
+def wait_for_task_completion(client, task_id, headers, timeout_seconds=8):
     deadline = time.time() + timeout_seconds
     last_data = None
     while time.time() < deadline:
@@ -136,15 +138,37 @@ def test_task_logs_versions_feedback_export_and_delete(client):
     assert report_data['version_count'] == 1
     assert report_data['latest_version_id']
     assert report_data['payload']['evidence_by_section']
+    assert report_data['runtime_metrics']['retrieval_ms'] is not None
+    assert report_data['runtime_metrics']['generation_ms'] is not None
+    assert report_data['runtime_metrics']['review_ms'] is not None
+    assert report_data['runtime_metrics']['total_generation_ms'] is not None
+    assert report_data['runtime_metrics']['cost_status'] == 'pending'
 
     chat_response = client.post(
         f'/reports/{report_id}/chat',
         headers=headers,
-        json={'prompt': 'Improve the plan for oily-skin commute scenarios and add three stronger titles.'},
+        json={'prompt': '改成油皮场景 | 给我修改后的符合抖音场景的标题 | 补一下3个适合抖音带货视频的标题'},
     )
     assert chat_response.status_code == 200
-    followup_version_id = chat_response.json()['version_id']
+    assert chat_response.json()['task_type'] == 'followup_report'
+
+    followup_task = wait_for_task_completion(client, chat_response.json()['task_id'], headers)
+    assert followup_task['status'] == 'succeeded'
+    assert followup_task['result_payload']['answer'].startswith('- ')
+    followup_version_id = followup_task['result_payload']['version_id']
     assert followup_version_id
+
+    db = SessionLocal()
+    try:
+        stored_report = db.get(Report, report_id)
+        assert stored_report is not None
+        stored_payload = json.dumps(stored_report.payload, ensure_ascii=False)
+    finally:
+        db.close()
+    assert '给我修改后的符合抖音场景的标题' not in stored_payload
+    assert '补一下3个适合抖音带货视频的标题' not in stored_payload
+    assert '同时补足：' not in stored_payload
+    assert '优先补充与' not in stored_payload
 
     versions_response = client.get(f'/reports/{report_id}/versions', headers=headers)
     assert versions_response.status_code == 200
@@ -172,16 +196,26 @@ def test_task_logs_versions_feedback_export_and_delete(client):
             'target_type': 'note_card',
             'target_key': 'note_cards[0]',
             'rating': 'useful',
+            'adopted': True,
+            'title_usable': True,
+            'selected_note_card_key': 'note_cards[0]',
+            'needs_rewrite': False,
             'comment': 'This card is close to ready for an operator handoff.',
             'version_id': followup_version_id,
         },
     )
     assert feedback_response.status_code == 200
     assert feedback_response.json()['summary']['useful'] == 1
+    assert feedback_response.json()['signals']['adopted']['yes'] == 1
+    assert feedback_response.json()['signals']['title_usable']['yes'] == 1
+    assert feedback_response.json()['signals']['selected_note_cards']['note_cards[0]'] == 1
+    assert feedback_response.json()['signals']['needs_rewrite']['no'] == 1
 
     feedback_list_response = client.get(f'/reports/{report_id}/feedback', headers=headers)
     assert feedback_list_response.status_code == 200
     assert feedback_list_response.json()['summary']['useful'] == 1
+    assert feedback_list_response.json()['items'][0]['adopted'] is True
+    assert feedback_list_response.json()['items'][0]['title_usable'] is True
 
     export_response = client.get(f'/reports/{report_id}/export?format=json', headers=headers)
     assert export_response.status_code == 200
@@ -189,9 +223,27 @@ def test_task_logs_versions_feedback_export_and_delete(client):
     exported = json.loads(export_response.content.decode('utf-8'))
     assert exported['title'] == report_response.json()['title']
 
+    markdown_export = client.get(f'/reports/{report_id}/export?format=md', headers=headers)
+    assert markdown_export.status_code == 200
+    assert markdown_export.headers['content-disposition'].endswith('.md"')
+    assert report_response.json()['title'] in markdown_export.content.decode('utf-8')
+
+    pdf_export = client.get(f'/reports/{report_id}/export?format=pdf', headers=headers)
+    assert pdf_export.status_code == 200
+    assert pdf_export.headers['content-disposition'].endswith('.pdf"')
+    assert pdf_export.content.startswith(b'%PDF')
+
+    brief_export = client.get(f'/reports/{report_id}/export?format=brief', headers=headers)
+    assert brief_export.status_code == 200
+    assert brief_export.headers['content-disposition'].endswith('.html"')
+    brief_html = brief_export.content.decode('utf-8')
+    assert '<html' in brief_html.lower()
+    assert report_response.json()['title'] in brief_html
+
     updated_report = client.get(f'/reports/{report_id}', headers=headers).json()
     assert updated_report['version_count'] == 3
     assert updated_report['payload']['feedback_summary']['useful'] == 1
+    assert updated_report['runtime_metrics']['followup_ms'] is not None
 
     delete_response = client.delete(f'/reports/{report_id}', headers=headers)
     assert delete_response.status_code == 200
@@ -210,6 +262,86 @@ def test_task_logs_versions_feedback_export_and_delete(client):
     private_search = client.get('/knowledge-documents/search', headers=headers, params={'keyword': 'brief'})
     assert private_search.status_code == 200
     assert all(item['id'] != private_doc_id for item in private_search.json()['items'])
+
+
+def test_report_export_sanitizes_historical_followup_prompt_residue(client):
+    headers = auth_headers(client)
+    base_id = create_knowledge_base(client, headers, 'Historical Sanitizer Base')
+    shared_doc = upload_doc(
+        client,
+        headers,
+        base_id,
+        'historical.txt',
+        '油敏肌通勤人群更关注清爽修护、换季维稳和真实对比理由。',
+    )
+
+    campaign_response = client.post('/campaigns', json=_campaign_payload([shared_doc['id']]), headers=headers)
+    assert campaign_response.status_code == 200
+    campaign_id = campaign_response.json()['id']
+
+    generate_response = client.post(f'/campaigns/{campaign_id}/generate', headers=headers)
+    assert generate_response.status_code == 200
+    task_data = wait_for_task_completion(client, generate_response.json()['task_id'], headers)
+    assert task_data['status'] == 'succeeded'
+    report_id = task_data['report_id']
+
+    db = SessionLocal()
+    try:
+        report = db.get(Report, report_id)
+        assert report is not None
+        payload = ReportPayload.model_validate(report.payload)
+        payload = payload.model_copy(
+            update={
+                'summary': f'{payload.summary} 本轮追问重点补强：改成油皮场景 | 给我修改后的符合抖音场景的标题',
+                'title_candidates': [
+                    f'改成油皮场景 | 给我修改后的符合抖音场景的标题 | 补一下3个适合抖音带货视频的标题 | {payload.title_candidates[0]}',
+                    *payload.title_candidates[1:],
+                ],
+                'review_notes': [*payload.review_notes, '已根据追问补强：给我修改后的符合抖音场景的标题'],
+                'note_cards': [
+                    payload.note_cards[0].model_copy(
+                        update={
+                            'hook': f'{payload.note_cards[0].hook} 同时补足：补一下3个适合抖音带货视频的标题',
+                            'outline': [
+                                '优先补充与“改成油皮场景，输出”直接相关的使用场景和判断点。',
+                                *payload.note_cards[0].outline,
+                            ],
+                        }
+                    ),
+                    *payload.note_cards[1:],
+                ],
+            }
+        )
+        report.payload = payload.model_dump(mode='json')
+        db.commit()
+    finally:
+        db.close()
+
+    report_response = client.get(f'/reports/{report_id}', headers=headers)
+    assert report_response.status_code == 200
+    report_text = json.dumps(report_response.json(), ensure_ascii=False)
+    assert '给我修改后的符合抖音场景的标题' not in report_text
+    assert '补一下3个适合抖音带货视频的标题' not in report_text
+    assert '同时补足：' not in report_text
+    assert '优先补充与' not in report_text
+    assert '本轮追问重点补强' not in report_text
+
+    markdown_export = client.get(f'/reports/{report_id}/export?format=md', headers=headers)
+    assert markdown_export.status_code == 200
+    markdown_text = markdown_export.content.decode('utf-8')
+    assert '给我修改后的符合抖音场景的标题' not in markdown_text
+    assert '补一下3个适合抖音带货视频的标题' not in markdown_text
+    assert '同时补足：' not in markdown_text
+    assert '优先补充与' not in markdown_text
+    assert '本轮追问重点补强' not in markdown_text
+
+    brief_export = client.get(f'/reports/{report_id}/export?format=brief', headers=headers)
+    assert brief_export.status_code == 200
+    brief_html = brief_export.content.decode('utf-8')
+    assert '给我修改后的符合抖音场景的标题' not in brief_html
+    assert '补一下3个适合抖音带货视频的标题' not in brief_html
+    assert '同时补足：' not in brief_html
+    assert '优先补充与' not in brief_html
 
 
 def test_delete_report_survives_cleanup_failures(client, monkeypatch):
@@ -307,7 +439,7 @@ def test_delete_knowledge_base_blocks_running_tasks(client):
 
     db = SessionLocal()
     try:
-        task = GenerationTask(campaign_id=campaign_id, user_id=user_id, status='queued', current_stage='queued')
+        task = GenerationTask(campaign_id=campaign_id, user_id=user_id, task_type='generate_report', target_type='campaign', target_id=campaign_id, payload={}, status='queued', current_stage='queued')
         db.add(task)
         db.commit()
     finally:
@@ -408,7 +540,12 @@ def test_knowledge_base_tree_folder_tag_search_and_cross_base_selection(client):
 
     reindex_response = client.post(f'/knowledge-bases/{base_a}/reindex', headers=headers)
     assert reindex_response.status_code == 200
-    assert reindex_response.json()['document_count'] >= 1
+    assert reindex_response.json()['task_type'] == 'reindex_knowledge_base'
+
+    reindex_task = wait_for_task_completion(client, reindex_response.json()['task_id'], headers)
+    assert reindex_task['status'] == 'succeeded'
+    assert reindex_task['result_payload']['knowledge_base_id'] == base_a
+    assert reindex_task['result_payload']['document_count'] >= 1
 
     reactivate_response = client.post(
         f'/knowledge-bases/{base_a}/toggle',
@@ -425,6 +562,77 @@ def test_knowledge_base_tree_folder_tag_search_and_cross_base_selection(client):
     )
     assert campaign_response.status_code == 200
     assert campaign_response.json()['selected_document_count'] == 2
+
+
+def test_task_retry_endpoint_and_timeout_hint(client):
+    login = client.post(
+        '/auth/wechat/login',
+        json={'code': 'task-retry-code', 'nickname': 'task-retry-user'},
+    )
+    assert login.status_code == 200
+    user_id = login.json()['user']['id']
+    headers = {'Authorization': f"Bearer {login.json()['access_token']}"}
+
+    base_id = create_knowledge_base(client, headers, 'Retry Base')
+    upload_doc(client, headers, base_id, 'retry.txt', 'Retryable reindex document for queued task recovery.')
+
+    now = datetime.now(UTC)
+    db = SessionLocal()
+    try:
+        failed_task = GenerationTask(
+            campaign_id=None,
+            user_id=user_id,
+            task_type='reindex_knowledge_base',
+            target_type='knowledge_base',
+            target_id=base_id,
+            payload={},
+            status='failed',
+            progress=100,
+            current_stage='failed',
+            error_message='temporary indexing error',
+            attempt_count=1,
+            max_attempts=2,
+        )
+        timeout_task = GenerationTask(
+            campaign_id=None,
+            user_id=user_id,
+            task_type='generate_report',
+            target_type='campaign',
+            target_id='missing-campaign',
+            payload={},
+            status='processing',
+            progress=55,
+            current_stage='generating_plan',
+            attempt_count=1,
+            max_attempts=2,
+            timeout_seconds=1,
+            started_at=now - timedelta(seconds=10),
+            heartbeat_at=now - timedelta(seconds=5),
+            lease_expires_at=now + timedelta(seconds=30),
+        )
+        db.add_all([failed_task, timeout_task])
+        db.commit()
+        failed_task_id = failed_task.id
+        timeout_task_id = timeout_task.id
+    finally:
+        db.close()
+
+    timeout_response = client.get(f'/tasks/{timeout_task_id}', headers=headers)
+    assert timeout_response.status_code == 200
+    timeout_payload = timeout_response.json()
+    assert timeout_payload['timeout_hint'] is True
+    assert timeout_payload['timeout_hint_message']
+    assert timeout_payload['can_retry'] is False
+
+    retry_response = client.post(f'/tasks/{failed_task_id}/retry', headers=headers)
+    assert retry_response.status_code == 200
+    assert retry_response.json()['task_type'] == 'reindex_knowledge_base'
+    assert retry_response.json()['status'] == 'queued'
+
+    retried_task = wait_for_task_completion(client, failed_task_id, headers)
+    assert retried_task['status'] == 'succeeded'
+    assert retried_task['result_payload']['knowledge_base_id'] == base_id
+    assert any(item['event_type'] == 'manual_retry' for item in retried_task['logs'])
 
 
 def test_evaluation_service_outputs_summary():

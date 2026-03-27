@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 
+
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
@@ -221,17 +222,28 @@ class GenerationTask(TimestampMixin, Base):
     __tablename__ = 'generation_tasks'
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    campaign_id: Mapped[str] = mapped_column(ForeignKey('campaigns.id'), index=True)
+    campaign_id: Mapped[str | None] = mapped_column(ForeignKey('campaigns.id'), nullable=True, index=True)
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), index=True)
+    task_type: Mapped[str] = mapped_column(String(32), default='generate_report', index=True)
+    target_type: Mapped[str] = mapped_column(String(32), default='campaign')
+    target_id: Mapped[str] = mapped_column(String(36), index=True)
+    payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    result_payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(32), default='queued', index=True)
     progress: Mapped[int] = mapped_column(Integer, default=0)
     current_stage: Mapped[str] = mapped_column(String(64), default='queued')
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=900)
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     report_id: Mapped[str | None] = mapped_column(ForeignKey('reports.id'), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    campaign: Mapped[Campaign] = relationship(back_populates='tasks')
+    campaign: Mapped[Campaign | None] = relationship(back_populates='tasks')
     user: Mapped[User] = relationship(back_populates='tasks')
     report_link: Mapped[Report | None] = relationship(foreign_keys=[report_id])
     events: Mapped[list[TaskEvent]] = relationship(back_populates='task', cascade='all, delete-orphan')
@@ -295,6 +307,10 @@ class ReportFeedback(TimestampMixin, Base):
     target_type: Mapped[str] = mapped_column(String(32), default='report')
     target_key: Mapped[str] = mapped_column(String(255), default='report')
     rating: Mapped[str] = mapped_column(String(32), default='useful')
+    adopted: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    title_usable: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    selected_note_card_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    needs_rewrite: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     report: Mapped[Report] = relationship(back_populates='feedback_entries')

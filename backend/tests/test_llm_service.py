@@ -176,3 +176,26 @@ def test_generate_report_fallback_avoids_instructional_summary_text():
     assert '先用 围绕' not in result.summary
     assert '展开表达' not in result.summary
     assert all('围绕' not in title for title in result.title_candidates)
+
+
+def test_revise_report_fallback_does_not_leak_followup_instruction_text():
+    service = PlannerLLMService()
+    service._llm = None
+    draft = generate(service, CHINESE_CAMPAIGN, ['通勤维稳'], ['Hint 1'])
+
+    revised = service.revise_report_payload(
+        draft,
+        '改成油皮场景 | 给我修改后的符合抖音场景的标题 | 补一下3个适合抖音带货视频的标题',
+    )
+
+    joined_titles = ' '.join(revised.title_candidates)
+    joined_outlines = ' '.join(' '.join(card.outline) for card in revised.note_cards)
+    joined_hooks = ' '.join(card.hook for card in revised.note_cards)
+    joined_review_notes = ' '.join(revised.review_notes)
+
+    assert '给我修改后的符合抖音场景的标题' not in joined_titles
+    assert '补一下3个适合抖音带货视频的标题' not in joined_titles
+    assert '同时补足：' not in joined_hooks
+    assert '优先补充与' not in joined_outlines
+    assert '本轮追问重点补强' not in revised.summary
+    assert '已根据追问补强' not in joined_review_notes

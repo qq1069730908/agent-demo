@@ -11,7 +11,7 @@ It is designed as a compact but realistic AI application showcase: brand materia
 - Build and manage brand knowledge bases
 - Store report versions for initial output, follow-up optimization, and manual edits
 - Collect report feedback and aggregate usefulness signals
-- Export reports as `json / md / pdf`
+- Export reports as `json / md / pdf / brief(one-page html)`
 - Run offline evaluation datasets for regression checks
 - Open a FastAPI demo UI at `/demo` for end-to-end showcasing
 
@@ -75,6 +75,21 @@ RAG_CHUNK_OVERLAP=80
 LOCAL_WORKSPACE_AUTH_ENABLED=true
 ```
 
+## Database Migrations
+
+The backend now uses `Alembic` as the single schema migration path.
+Application startup and worker startup both run `upgrade head`, so schema drift is no longer repaired by ad-hoc runtime `ALTER TABLE` logic.
+
+Common commands:
+
+```powershell
+cd "D:/xiangmu/agent demo2/backend"
+.\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\alembic.exe revision --autogenerate -m "describe_change"
+```
+
+Migration files live in `backend/alembic/versions/`.
+
 ## Run The Local Workflow
 
 ```powershell
@@ -96,7 +111,7 @@ Each run directory contains:
 
 ```powershell
 cd "D:/xiangmu/agent demo2/backend"
-.\.venv\Scripts\python.exe .\local_workflow.py refine --report .\local-runs\your-run-foldereport.json --prompt "Make this better for oily skin commute scenarios and add 3 more title hooks"
+.\.venv\Scripts\python.exe .\local_workflow.py refine --report .\local-runs\your-run-folder\report.json --prompt "Make this better for oily skin commute scenarios and add 3 more title hooks"
 ```
 
 This writes:
@@ -115,7 +130,7 @@ cd "D:/xiangmu/agent demo2/backend"
 
 ```powershell
 cd "D:/xiangmu/agent demo2/backend"
-.\.venv\Scripts\python.exe .\local_workflow.py evaluate --dataset .\examples\evaluation_dataset.json --output-dir .\evaluation-runsaseline
+.\.venv\Scripts\python.exe .\local_workflow.py evaluate --dataset .\examples\evaluation_dataset.json --output-dir .\evaluation-runs\baseline
 ```
 
 Artifacts:
@@ -148,6 +163,19 @@ The demo workspace lets you:
 - submit feedback
 - export reports
 
+## Demo UI Walkthrough
+
+The `/demo` page is organized as a compact operator workspace with six core views:
+
+- `Overview`: landing dashboard for workspace health, active task progress, current report summary, and high-level usage metrics
+- `New Task`: form-driven campaign setup with brand, audience, selling points, goals, and optional knowledge-base document selection
+- `Knowledge Base Management`: create local knowledge bases, upload documents, organize folders and tags, preview retrieval hits, and trigger reindexing
+- `History`: browse previously generated plans and reopen a report or continue iteration from past work
+- `Report Center`: inspect strategy summary, score breakdown, note cards, evidence links, feedback records, and export actions
+- `Follow-up Optimization`: continue the conversation on an existing report and generate improved follow-up versions
+
+This layout makes the product easy to demo end to end: input a campaign brief, enrich it with local knowledge, generate a report, inspect supporting evidence, collect feedback, and iterate on the result.
+
 ## Main API Surfaces
 
 - `POST /campaigns`
@@ -159,7 +187,7 @@ The demo workspace lets you:
 - `POST /reports/{id}/versions`
 - `POST /reports/{id}/chat`
 - `POST /reports/{id}/feedback`
-- `GET /reports/{id}/export`
+- `GET /reports/{id}/export` (`format=json|md|pdf|brief`)
 - `GET /knowledge-bases`
 - `POST /knowledge-bases`
 - `POST /knowledge-bases/{id}/documents`
